@@ -147,11 +147,11 @@ with White's damping on the PSF-filtered residual, $U(x)=x^{N-1}\,[N-(N-1)x]$, $
 
 **Stretch** (Lupton et al. 2004), colour-preserving:
 
-$$y = \frac{\operatorname{asinh}(\beta x)}{\operatorname{asinh}\beta},\qquad x = \frac{L-\text{black}}{\text{white}-\text{black}}$$
+$$y = \frac{\mathrm{asinh}(\beta x)}{\mathrm{asinh}\beta},\qquad x = \frac{L-\text{black}}{\text{white}-\text{black}}$$
 
 applied to the luminance $L$, every channel scaled by $y/x$ so hues are kept. Black point = median + (−2.8)·σ but never clipping more than 0.1 % of pixels; white point = 99.99th percentile; β solved by bisection so the sky lands on the target. The **adaptive** target raises the background (0.04 → at most 0.16) until the faint extended signal (95th percentile of 8 × 8 block medians) renders 10 % above the sky. Highlight protection blends clipped star cores to neutral white.
 
-**Detail, star reduction, curves.** Multiscale sharpening in $\operatorname{asinh}((L-\text{sky})/3\sigma)$ on structures only, the measured stars kept out of it (no dark moats); star reduction by grey erosion inside discs out to each star's measured radius, never below the local background; monotone cubic curves (Fritsch–Carlson) on the 16-bit rendering.
+**Detail, star reduction, curves.** Multiscale sharpening in $\mathrm{asinh}((L-\text{sky})/3\sigma)$ on structures only, the measured stars kept out of it (no dark moats); star reduction by grey erosion inside discs out to each star's measured radius, never below the local background; monotone cubic curves (Fritsch–Carlson) on the 16-bit rendering.
 
 ### 7. Plate solving and the Gaia catalogue ([ADR-011](docs/adr/ADR-011-offline-catalogue-and-sky-position.md))
 

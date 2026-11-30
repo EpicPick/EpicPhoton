@@ -147,11 +147,11 @@ avec l'amortissement de White sur le résidu filtré par la PSF : $U(x)=x^{N-1}\
 
 **Étirement** (Lupton et al. 2004), qui préserve les couleurs :
 
-$$y = \frac{\operatorname{asinh}(\beta x)}{\operatorname{asinh}\beta},\qquad x = \frac{L-\text{noir}}{\text{blanc}-\text{noir}}$$
+$$y = \frac{\mathrm{asinh}(\beta x)}{\mathrm{asinh}\beta},\qquad x = \frac{L-\text{noir}}{\text{blanc}-\text{noir}}$$
 
 Il s'applique à la luminance $L$, et chaque canal est multiplié par $y/x$, ce qui conserve les teintes. Le point noir vaut médiane + (−2,8)·σ, sans jamais écrêter plus de 0,1 % des pixels ; le point blanc est le 99,99ᵉ centile ; β est trouvé par dichotomie pour que le ciel tombe sur la cible. La cible **adaptative** relève le fond (de 0,04 jusqu'à 0,16 au plus) tant que le signal étendu faible (95ᵉ centile des médianes de blocs 8 × 8) ne ressort pas de 10 % au-dessus du ciel. La protection des hautes lumières fait passer les cœurs d'étoiles saturés au blanc neutre.
 
-**Détail, réduction d'étoiles, courbes.** Le renforcement multi-échelle se fait dans l'espace $\operatorname{asinh}((L-\text{ciel})/3\sigma)$, sur les structures seulement, en laissant de côté les étoiles mesurées (pas de douves sombres). La réduction d'étoiles est une érosion en niveaux de gris dans des disques allant jusqu'au rayon mesuré de chaque étoile, jamais sous le fond local. Les courbes sont des cubiques monotones (Fritsch–Carlson) sur le rendu 16 bits.
+**Détail, réduction d'étoiles, courbes.** Le renforcement multi-échelle se fait dans l'espace $\mathrm{asinh}((L-\text{ciel})/3\sigma)$, sur les structures seulement, en laissant de côté les étoiles mesurées (pas de douves sombres). La réduction d'étoiles est une érosion en niveaux de gris dans des disques allant jusqu'au rayon mesuré de chaque étoile, jamais sous le fond local. Les courbes sont des cubiques monotones (Fritsch–Carlson) sur le rendu 16 bits.
 
 ### 7. Astrométrie et catalogue Gaia ([ADR-011](docs/adr/ADR-011-offline-catalogue-and-sky-position.md))
 
