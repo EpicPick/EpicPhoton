@@ -1,0 +1,11 @@
+[package]
+name = "photon-design-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian & Photon design tokens (ADR-001 §11): colours, type, spacing, radii, motion. Framework-independent, contrast-checked."
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+# Local development defaults. CUDA_PATH points build.rs at the CUDA toolkit used to compile
+# kernels/*.cu to PTX; an environment variable of the same name takes precedence. Machines
+# without the toolkit build from the committed PTX in kernels/*/generated/.
+[env]
+CUDA_PATH = { value = "E:\\CUDA\\v12.9", force = false }

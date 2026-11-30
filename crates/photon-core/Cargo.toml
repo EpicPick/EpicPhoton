@@ -1,0 +1,13 @@
+[package]
+name = "photon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton domain model: frames, geometry, images, units, errors. No UI, no CUDA."
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "photon-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton hardware telemetry: NVML for the GPU, the OS for RAM and disk. Local only."
+
+[dependencies]
+nvml-wrapper.workspace = true
+parking_lot.workspace = true
+photon-resources.workspace = true
+serde.workspace = true
+sysinfo.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,224 @@
+{
+  "algorithm": "Sigma clipping (κ 3/3, ≤ 10 iterations)",
+  "frames": 48,
+  "geometry": "6000×4000",
+  "max_relative_difference": 0.0,
+  "rows": [
+    {
+      "backend": "CUDA",
+      "max_relative_difference": null,
+      "median_s": 1.0070513,
+      "mode": "auto",
+      "runs": [
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 0.6955626,
+          "elapsed_s": 1.0419885,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.0731677,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.2584956,
+            "upload_s": 0.36389299999999997
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 3,
+          "vram_peak": 3420454912,
+          "wait_s": 0.123419
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 0.6607301,
+          "elapsed_s": 0.9486318,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.06125,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.2649542,
+            "upload_s": 0.3345207
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 3,
+          "vram_peak": 3420454912,
+          "wait_s": 0.1079238
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 0.7060986,
+          "elapsed_s": 1.0070513,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.0709735,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.27603160000000004,
+            "upload_s": 0.3590857
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 3,
+          "vram_peak": 3420454912,
+          "wait_s": 0.11492849999999999
+        }
+      ],
+      "runs_s": [
+        1.0419885,
+        0.9486318,
+        1.0070513
+      ],
+      "throughput_mb_s": 2287.867559477854,
+      "vram_peak": 3420454912
+    },
+    {
+      "backend": "CUDA",
+      "max_relative_difference": 0.0,
+      "median_s": 1.6676210999999999,
+      "mode": "host-decode",
+      "runs": [
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.2988958999999998,
+          "elapsed_s": 1.8079891,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0648195,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.2622342,
+            "upload_s": 0.9718313
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": 1172307968,
+          "wait_s": 0.1856897
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.2098383,
+          "elapsed_s": 1.6676210999999999,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0564761,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.25895860000000004,
+            "upload_s": 0.8943949999999999
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": 1172307968,
+          "wait_s": 0.17122409999999996
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.2479139,
+          "elapsed_s": 1.65647,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0559204,
+            "host_compute_s": 0.0,
+            "kernel_s": 0.2667655,
+            "upload_s": 0.9252189000000001
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": 1172307968,
+          "wait_s": 0.16401940000000004
+        }
+      ],
+      "runs_s": [
+        1.8079891,
+        1.6676210999999999,
+        1.65647
+      ],
+      "throughput_mb_s": 1381.608807900068,
+      "vram_peak": 1172307968
+    },
+    {
+      "backend": "CPU",
+      "max_relative_difference": 0.0,
+      "median_s": 2.0616894,
+      "mode": "cpu",
+      "runs": [
+        {
+          "backend": "CPU",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.3336791,
+          "elapsed_s": 1.9948236000000001,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 1.3336686,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": null,
+          "wait_s": 0.1703861
+        },
+        {
+          "backend": "CPU",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.5512527,
+          "elapsed_s": 2.1286295,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 1.5512455,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": null,
+          "wait_s": 0.17298569999999996
+        },
+        {
+          "backend": "CPU",
+          "bytes_read": 2304000000,
+          "calibration": null,
+          "compute_s": 1.4652469000000004,
+          "elapsed_s": 2.0616894,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 1.4652363000000002,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3604992000,
+          "units": 5,
+          "vram_peak": null,
+          "wait_s": 0.1678401
+        }
+      ],
+      "runs_s": [
+        1.9948236000000001,
+        2.1286295,
+        2.0616894
+      ],
+      "throughput_mb_s": 1117.5301187463058,
+      "vram_peak": null
+    }
+  ]
+}

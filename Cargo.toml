@@ -1,0 +1,116 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/cli",
+    "apps/desktop",
+    "apps/mockups",
+    "crates/photon-app",
+    "crates/photon-astrometry",
+    "crates/photon-core",
+    "crates/photon-cpu",
+    "crates/photon-cuda",
+    "crates/photon-design-system",
+    "crates/photon-io",
+    "crates/photon-processing",
+    "crates/photon-registration",
+    "crates/photon-resources",
+    "crates/photon-stacking",
+    "crates/photon-telemetry",
+    "crates/photon-ui",
+]
+# The engine and CLI build without Rune; `cargo build -p epicphoton-desktop` builds the UI.
+default-members = [
+    "apps/cli",
+    "crates/photon-app",
+    "crates/photon-astrometry",
+    "crates/photon-core",
+    "crates/photon-cpu",
+    "crates/photon-cuda",
+    "crates/photon-design-system",
+    "crates/photon-io",
+    "crates/photon-processing",
+    "crates/photon-registration",
+    "crates/photon-resources",
+    "crates/photon-stacking",
+    "crates/photon-telemetry",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://example.invalid/epicphoton"
+rust-version = "1.99"
+
+[workspace.dependencies]
+photon-app = { path = "crates/photon-app" }
+photon-astrometry = { path = "crates/photon-astrometry" }
+photon-core = { path = "crates/photon-core" }
+photon-cpu = { path = "crates/photon-cpu" }
+photon-cuda = { path = "crates/photon-cuda" }
+photon-design-system = { path = "crates/photon-design-system" }
+photon-io = { path = "crates/photon-io" }
+photon-processing = { path = "crates/photon-processing" }
+photon-registration = { path = "crates/photon-registration" }
+photon-resources = { path = "crates/photon-resources" }
+photon-stacking = { path = "crates/photon-stacking" }
+photon-telemetry = { path = "crates/photon-telemetry" }
+photon-ui = { path = "crates/photon-ui" }
+
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+crossbeam-channel = "0.5.17"
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "dynamic-loading", "cuda-12090", "nvrtc"] }
+nvml-wrapper = "0.13.0"
+parking_lot = "0.13.0"
+png = "0.18.1"
+rayon = "1.12.0"
+realfft = "3"
+rustfft = "6"
+ureq = "2"
+rawler = "0.8.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+sysinfo = { version = "0.40.4", default-features = false, features = ["system", "disk"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tiff = { version = "0.11.3", default-features = false }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+xisf-core = { version = "0.5.2", default-features = false }
+
+# Rune is pre-release: one pinned `dev` revision for the framework and every patch it needs.
+# Bump all lines together (see docs/architecture/rune.md).
+rune = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 4
+
+[profile.perf]
+inherits = "release"
+debug = 0

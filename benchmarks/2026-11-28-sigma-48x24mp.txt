@@ -1,0 +1,5 @@
+indexed 48 frames in 0.0 s (0 skipped)
+Benchmark — Sigma clipping (κ 3/3, ≤ 10 iterations) · 48 frames of 6000×4000 · warm cache, 3 measured runs (+1 warm-up)
+  CUDA  median     1.5 s      1516 MB/s  runs ["1.598", "1.490", "1.519"]  VRAM peak 1.09 GiB
+  CPU   median     1.9 s      1209 MB/s  runs ["1.921", "1.906", "1.887"]  VRAM peak —
+  CPU/CUDA median ratio: 1.25×   max relative difference: 0.00e0

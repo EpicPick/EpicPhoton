@@ -1,0 +1,5 @@
+indexed 48 frames in 0.0 s (0 skipped)
+Benchmark — Weighted mean · 48 frames of 6000×4000 · warm cache, 3 measured runs (+1 warm-up)
+  CUDA  median     1.0 s      2280 MB/s  runs ["1.011", "1.010", "1.049"]  VRAM peak 358.0 MiB
+  CPU   median     1.0 s      2200 MB/s  runs ["1.047", "1.080", "0.976"]  VRAM peak —
+  CPU/CUDA median ratio: 1.04×   max relative difference: 0.00e0

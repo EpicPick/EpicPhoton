@@ -1,0 +1,37 @@
+[package]
+name = "epicphoton-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton command line: doctor, plan, stack, benchmark. Same services and algorithms as the desktop app."
+
+[[bin]]
+name = "epicphoton"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+ctrlc = "3"
+photon-app.workspace = true
+photon-core.workspace = true
+photon-cuda.workspace = true
+photon-io.workspace = true
+photon-processing.workspace = true
+photon-registration.workspace = true
+photon-resources.workspace = true
+photon-stacking.workspace = true
+photon-telemetry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[features]
+default = ["camera-raw", "embedded-gaia"]
+camera-raw = ["photon-app/camera-raw"]
+# The Gaia DR3 G ≤ 12 pack built in (43 MB; ADR-011).
+embedded-gaia = ["photon-app/embedded-gaia"]
+
+[lints]
+workspace = true

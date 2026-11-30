@@ -1,0 +1,25 @@
+[package]
+name = "photon-cuda"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton CUDA backend: driver context, PTX modules, tracked device allocations, kernels."
+build = "build.rs"
+
+[dependencies]
+cudarc.workspace = true
+photon-core.workspace = true
+photon-resources.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+photon-cpu.workspace = true
+photon-processing.workspace = true
+photon-registration.workspace = true
+photon-io.workspace = true

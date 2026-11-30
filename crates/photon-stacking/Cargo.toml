@@ -1,0 +1,24 @@
+[package]
+name = "photon-stacking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton stacking: out-of-core planner (preflight) and band executor over CUDA and CPU backends."
+
+[dependencies]
+crossbeam-channel.workspace = true
+photon-core.workspace = true
+photon-cpu.workspace = true
+photon-cuda.workspace = true
+photon-io.workspace = true
+photon-resources.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

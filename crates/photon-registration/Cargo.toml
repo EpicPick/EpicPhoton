@@ -1,0 +1,15 @@
+[package]
+name = "photon-registration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton frame analysis and registration: star detection and metrics, triangle matching, RANSAC transforms, reprojection with coverage masks."
+
+[dependencies]
+photon-core.workspace = true
+photon-processing.workspace = true
+rayon.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,224 @@
+{
+  "algorithm": "Sigma clipping (κ 3/3, ≤ 10 iterations)",
+  "frames": 400,
+  "geometry": "6000×4000",
+  "max_relative_difference": 0.0,
+  "rows": [
+    {
+      "backend": "CUDA",
+      "max_relative_difference": null,
+      "median_s": 10.671893,
+      "mode": "auto",
+      "runs": [
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 6.2287085,
+          "elapsed_s": 10.656005,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.16277090000000002,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.3396876999999994,
+            "upload_s": 2.7262115
+          },
+          "pinned": false,
+          "ram_staging_peak": 3595200000,
+          "units": 18,
+          "vram_peak": 3252682752,
+          "wait_s": 3.8510435999999997
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 6.012185799999999,
+          "elapsed_s": 11.4682149,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.057544600000000015,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.2714997,
+            "upload_s": 2.6831027
+          },
+          "pinned": false,
+          "ram_staging_peak": 3595200000,
+          "units": 18,
+          "vram_peak": 3252682752,
+          "wait_s": 4.944414399999999
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 5.954282900000001,
+          "elapsed_s": 10.671893,
+          "input": "I16 samples decoded on the GPU",
+          "phases": {
+            "download_s": 0.05806970000000001,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.1773708000000003,
+            "upload_s": 2.7188028
+          },
+          "pinned": false,
+          "ram_staging_peak": 3595200000,
+          "units": 18,
+          "vram_peak": 3252682752,
+          "wait_s": 4.2689691
+        }
+      ],
+      "runs_s": [
+        10.656005,
+        11.4682149,
+        10.671893
+      ],
+      "throughput_mb_s": 1799.1184881632526,
+      "vram_peak": 3252682752
+    },
+    {
+      "backend": "CUDA",
+      "max_relative_difference": 0.0,
+      "median_s": 11.6286955,
+      "mode": "host-decode",
+      "runs": [
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 9.6205745,
+          "elapsed_s": 11.6286955,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.08519119999999997,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.0175672,
+            "upload_s": 6.5177203
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": 1090519040,
+          "wait_s": 1.5019666
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 9.8383676,
+          "elapsed_s": 11.6158001,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.08642070000000002,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.0602306,
+            "upload_s": 6.691614099999998
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": 1090519040,
+          "wait_s": 1.2288723000000001
+        },
+        {
+          "backend": "CUDA",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 9.963235100000002,
+          "elapsed_s": 12.1973159,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.08098709999999999,
+            "host_compute_s": 0.0,
+            "kernel_s": 3.0989657999999993,
+            "upload_s": 6.7831817
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": 1090519040,
+          "wait_s": 1.7546532
+        }
+      ],
+      "runs_s": [
+        11.6286955,
+        11.6158001,
+        12.1973159
+      ],
+      "throughput_mb_s": 1651.0880347670984,
+      "vram_peak": 1090519040
+    },
+    {
+      "backend": "CPU",
+      "max_relative_difference": 0.0,
+      "median_s": 20.679426,
+      "mode": "cpu",
+      "runs": [
+        {
+          "backend": "CPU",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 19.136086399999996,
+          "elapsed_s": 21.0724613,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 19.1359093,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": null,
+          "wait_s": 0.44840209999999997
+        },
+        {
+          "backend": "CPU",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 18.493232799999994,
+          "elapsed_s": 20.206359,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 18.493059999999996,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": null,
+          "wait_s": 0.35567699999999997
+        },
+        {
+          "backend": "CPU",
+          "bytes_read": 19200000000,
+          "calibration": null,
+          "compute_s": 18.7466047,
+          "elapsed_s": 20.679426,
+          "input": "decoded on the CPU",
+          "phases": {
+            "download_s": 0.0,
+            "host_compute_s": 18.7464381,
+            "kernel_s": 0.0,
+            "upload_s": 0.0
+          },
+          "pinned": false,
+          "ram_staging_peak": 3580800000,
+          "units": 37,
+          "vram_peak": null,
+          "wait_s": 0.3714955000000001
+        }
+      ],
+      "runs_s": [
+        21.0724613,
+        20.206359,
+        20.679426
+      ],
+      "throughput_mb_s": 928.4590394336864,
+      "vram_peak": null
+    }
+  ]
+}

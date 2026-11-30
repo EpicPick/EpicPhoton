@@ -1,0 +1,13 @@
+[package]
+name = "photon-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton component catalogue on Rune, built from the Obsidian & Photon tokens."
+
+[dependencies]
+photon-design-system.workspace = true
+rune.workspace = true
+
+[lints]
+workspace = true

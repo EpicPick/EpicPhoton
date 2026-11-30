@@ -1,0 +1,17 @@
+[package]
+name = "epicphoton-mockups"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Design mockups of EpicPhoton layouts, rendered with Rune (headless --snap). Static sample data; not the product."
+
+[dependencies]
+photon-app.workspace = true
+photon-processing.workspace = true
+photon-ui.workspace = true
+rune.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true

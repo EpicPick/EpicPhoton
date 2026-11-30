@@ -1,0 +1,16 @@
+[package]
+name = "photon-processing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton image processing on linear data: CFA demosaicing, robust statistics, background, develop operations."
+
+[dependencies]
+photon-core.workspace = true
+rayon.workspace = true
+realfft.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+*.epgaia binary
+*.png binary
+*.jpg binary
+*.ptx text eol=lf

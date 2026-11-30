@@ -1,0 +1,25 @@
+[package]
+name = "epicphoton-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton Studio: the native desktop application (Rune)."
+
+[[bin]]
+name = "epicphoton-studio"
+path = "src/main.rs"
+
+[dependencies]
+photon-app = { workspace = true, features = ["camera-raw", "embedded-gaia"] }
+photon-core.workspace = true
+photon-design-system.workspace = true
+photon-processing.workspace = true
+photon-registration.workspace = true
+photon-resources.workspace = true
+photon-stacking.workspace = true
+photon-ui.workspace = true
+rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

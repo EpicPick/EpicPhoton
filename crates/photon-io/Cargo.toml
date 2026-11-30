@@ -1,0 +1,22 @@
+[package]
+name = "photon-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton file formats: FITS read/write (independent pure-Rust implementation), PNG preview export, folder scan."
+
+[dependencies]
+photon-core.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiff.workspace = true
+tracing.workspace = true
+xisf-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

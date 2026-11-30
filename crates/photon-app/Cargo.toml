@@ -1,0 +1,41 @@
+[package]
+name = "photon-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EpicPhoton application services: commands, events, GPU worker, jobs. Shared by the CLI and the desktop UI."
+
+[dependencies]
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+photon-core.workspace = true
+photon-cpu.workspace = true
+photon-cuda.workspace = true
+photon-io.workspace = true
+photon-processing.workspace = true
+photon-registration.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+photon-resources.workspace = true
+photon-stacking.workspace = true
+photon-astrometry.workspace = true
+ureq.workspace = true
+photon-telemetry.workspace = true
+serde.workspace = true
+tracing.workspace = true
+anyhow = { workspace = true, optional = true }
+hex = { version = "0.4.3", optional = true }
+rawler = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+sha2.workspace = true
+
+[features]
+camera-raw = ["dep:anyhow", "dep:hex", "dep:rawler", "dep:tempfile"]
+# The Gaia DR3 G ≤ 12 pack built in (assets/gaia, 43 MB; ADR-011).
+embedded-gaia = []
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
