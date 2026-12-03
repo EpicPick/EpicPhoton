@@ -95,10 +95,14 @@ pub fn plan_prepared(
         );
         if reserved.vram > 0 {
             pf.vram_lines.push(EstimateLine {
-                label: "Streamed reprojection (one window + one band)".into(),
+                label: "Streamed demosaicing and reprojection (GPU streams)".into(),
                 value: Estimate::exact(reserved.vram),
                 confidence: Confidence::Exact,
-                source: format!("two {} planes in 32-bit float", est.output),
+                source: format!(
+                    "{} streams, each a mosaic window, a demosaiced window and a band of at most one {} plane in 32-bit float",
+                    stream::GPU_STREAMS,
+                    est.output
+                ),
             });
             pf.vram_peak = Estimate::range(
                 pf.vram_peak.low + reserved.vram,

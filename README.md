@@ -197,6 +197,19 @@ Machine: NVIDIA RTX 3090 24 GB (driver 610.88), AMD Ryzen 9 3900X, 32 GB RAM, NV
 
 The machine was used for other GPU work during these runs (one streamed run took 745 s), so the times show "not slower", not a measured speed-up. Against the previous version (`auto`, same settings), the only numerical change is the background measured on native samples: per-frame offsets moved by 0.005 σ (median), the stack by a uniform −0.08 to −0.10 σ, and 0.003 % of pixels by more than 1 σ (sigma-clipping decisions at the limit); the developed images show no visible difference at 1:1.
 
+**Streamed stack on the GPU** (same session and command, 2026-12-03; GPU idle, one warm-up then three runs per version, alternated, median; [method and every counter](docs/adr/ADR-012-streamed-preparation.md#gpu-demosaicing-and-two-streams-2026-12-03)): bands are now demosaiced on the GPU too, and two GPU streams overlap copies with kernels.
+
+| | v0.1.0 | Now |
+|---|---:|---:|
+| Stack step | 147.9 s | **50.3 s** (2.94×) |
+| … waiting for the prepared bands | 139.5 s | 43.0 s |
+| CPU demosaicing (thread-seconds) | 2062 | 0 |
+| Whole run (wall time) | 306.3 s | **173.3 s** |
+| VRAM peak (= preflight) | 1108 MB | 1240 MB |
+| Result (stack and its three maps) | — | bit-identical, all three pairs |
+
+The whole run includes the preparation passes, which also measured 36 s shorter (157.5 → 121.6 s) although their code did not change and their first pass times the same in both versions; that part is not claimed as a gain.
+
 **Studio preview after one edit** (Orion, 3865 × 2561 RGB, deconvolution cached), all bit-identical to an uncached render:
 
 | Edit | Before optimisation | Now |
@@ -209,7 +222,7 @@ The machine was used for other GPU work during these runs (one streamed run took
 
 **Gaia**: blind index of the built-in pack built in 13.1 s (peak working set 560 MB); the pack itself took about 35 minutes to download once from the public TAP services, which is why it ships inside the program.
 
-**Tests**: 161 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
+**Tests**: 162 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
 
 ---
 

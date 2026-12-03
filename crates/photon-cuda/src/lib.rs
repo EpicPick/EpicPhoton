@@ -64,6 +64,7 @@ struct Kernels {
     calibrate: CudaFunction,
     saxpy: CudaFunction,
     demosaic_bilinear: CudaFunction,
+    demosaic_window: CudaFunction,
     luminance3: CudaFunction,
     warp: CudaFunction,
 }
@@ -146,6 +147,7 @@ impl CudaDevice {
         };
         let kernels = Kernels {
             demosaic_bilinear: g("ep_demosaic_bilinear")?,
+            demosaic_window: g("ep_demosaic_window")?,
             luminance3: g("ep_luminance3")?,
             warp: g("ep_warp")?,
             mean_accumulate: f("ep_mean_accumulate")?,
@@ -260,6 +262,14 @@ impl CudaDevice {
 
     pub fn synchronize(&self) -> Result<()> {
         self.stream.synchronize().map_err(cuda_err)
+    }
+
+    /// Records a timing event at the current end of this device's stream.
+    pub fn mark(&self) -> Result<GpuEvent> {
+        let flags = cudarc::driver::sys::CUevent_flags::CU_EVENT_DEFAULT;
+        Ok(GpuEvent(
+            self.stream.record_event(Some(flags)).map_err(cuda_err)?,
+        ))
     }
 
     pub(crate) fn launch_cfg(&self, n: u64) -> LaunchConfig {
@@ -399,6 +409,16 @@ impl CudaDevice {
         // uint32_t, uint64_t)`; `stack` holds frames·n elements and the outputs n (checked above).
         unsafe { b.launch(self.launch_cfg(n)) }.map_err(cuda_err)?;
         Ok(())
+    }
+}
+
+/// A point in a stream's work ([`CudaDevice::mark`]), for measuring device time.
+pub struct GpuEvent(cudarc::driver::CudaEvent);
+
+impl GpuEvent {
+    /// Device seconds between `start` and this event; waits for both to complete.
+    pub fn secs_since(&self, start: &GpuEvent) -> Result<f64> {
+        Ok(f64::from(start.0.elapsed_ms(&self.0).map_err(cuda_err)?) * 1e-3)
     }
 }
 

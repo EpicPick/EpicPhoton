@@ -68,3 +68,18 @@ At baseline, decoding and pageable host→device copies limited the CUDA advanta
 baseline was a single cold-cache run; compare the transfer modes measured above rather than
 treating the baseline and warm-up series as a controlled A/B. External-tool comparisons are
 still pending.
+
+## 2026-12-03 — streamed stack, GPU demosaicing and two streams (IC 1805)
+
+`epicphoton stack <IC 1805, 420 Seestar FITS> -o <out>\stack.fits --register --algo sigma --json`,
+v0.1.0 against branch `perf/gpu-warp-batching`, release builds; GPU idle before each run; one
+warm-up per version, then three runs per version alternated; wall time from process start to
+exit, disk free space sampled every 0.25 s, counters from `stack.manifest.json`
+(`stats`, `preparation.streamed`). Raw rows: `2026-12-03-stream-gpu-ic1805.jsonl`. Results,
+bit-identity of the outputs and analysis: [ADR-012, Measurements](../docs/adr/ADR-012-streamed-preparation.md#gpu-demosaicing-and-two-streams-2026-12-03).
+
+| Median of 3 | v0.1.0 | branch |
+|---|---:|---:|
+| Wall time | 306.3 s | 173.3 s |
+| Stack step | 147.9 s | 50.3 s |
+| Preparation passes (unchanged code, difference not attributed) | 157.5 s | 121.6 s |
