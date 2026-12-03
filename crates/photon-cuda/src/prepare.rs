@@ -45,6 +45,104 @@ impl CudaDevice {
         Ok(())
     }
 
+    /// Bilinear demosaicing of channel `channel` (0 red, 1 green, 2 blue) of the rectangle
+    /// `out_rect` of a `w × h` mosaic into `out`, from the window `src_rect` of the mosaic that
+    /// `src` holds. Global coordinates: bit-identical to the same pixels of
+    /// [`Self::demosaic_bilinear`] of the whole mosaic. `src_rect` must contain `out_rect` grown
+    /// by 2 px and clamped to the mosaic (`photon_processing::cfa::demosaic_source_rect`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn demosaic_window(
+        &self,
+        src: &DeviceBuffer<f32>,
+        src_rect: &Band,
+        pattern: &DeviceBuffer<u8>,
+        side: (u32, u32),
+        w: u32,
+        h: u32,
+        out: &mut DeviceBuffer<f32>,
+        out_rect: &Band,
+        channel: u32,
+    ) -> Result<()> {
+        let (cw, ch) = side;
+        if w == 0 || h == 0 || cw == 0 || ch == 0 || channel > 2 {
+            return Err(PhotonError::InvalidParameter(
+                "invalid demosaic window geometry".into(),
+            ));
+        }
+        let frame = Band {
+            channel: 0,
+            x0: 0,
+            y0: 0,
+            cols: u64::from(w),
+            rows: u64::from(h),
+        };
+        let out_rect0 = Band {
+            channel: 0,
+            ..*out_rect
+        };
+        let src_rect = Band {
+            channel: 0,
+            ..*src_rect
+        };
+        // The 5 × 5 neighbourhood of the output clamped to the mosaic, as the CPU's
+        // `demosaic_source_rect`; evaluated only once the output lies in the mosaic.
+        let need = |o: &Band| {
+            let (x0, y0) = (o.x0.saturating_sub(2), o.y0.saturating_sub(2));
+            Band {
+                channel: 0,
+                x0,
+                y0,
+                cols: (o.x0 + o.cols + 2).min(frame.cols) - x0,
+                rows: (o.y0 + o.rows + 2).min(frame.rows) - y0,
+            }
+        };
+        if out_rect.cols == 0
+            || out_rect.rows == 0
+            || out_rect.x0.checked_add(out_rect.cols).is_none()
+            || out_rect.y0.checked_add(out_rect.rows).is_none()
+            || src_rect.x0.checked_add(src_rect.cols).is_none()
+            || src_rect.y0.checked_add(src_rect.rows).is_none()
+            || !frame.contains_rect(&out_rect0)
+            || !frame.contains_rect(&src_rect)
+            || !src_rect.contains_rect(&need(&out_rect0))
+        {
+            return Err(PhotonError::InvalidParameter(format!(
+                "demosaic window {src_rect:?} of a {w}×{h} mosaic does not contain the samples output {out_rect:?} reads"
+            )));
+        }
+        // Inside a u32 frame (checked above), so every coordinate fits in u32.
+        let (sx0, sy0, sw) = (src_rect.x0 as u32, src_rect.y0 as u32, src_rect.cols as u32);
+        let (dx0, dy0) = (out_rect.x0 as u32, out_rect.y0 as u32);
+        let (dw, dh) = (out_rect.cols as u32, out_rect.rows as u32);
+        check_capacity(src.len, src_rect.cols * src_rect.rows)?;
+        check_capacity(pattern.len, u64::from(cw) * u64::from(ch))?;
+        let n = u64::from(dw) * u64::from(dh);
+        check_capacity(out.len, n)?;
+        let mut b = self.stream.launch_builder(&self.kernels.demosaic_window);
+        b.arg(&src.slice)
+            .arg(&pattern.slice)
+            .arg(&cw)
+            .arg(&ch)
+            .arg(&w)
+            .arg(&h)
+            .arg(&sx0)
+            .arg(&sy0)
+            .arg(&sw)
+            .arg(&mut out.slice)
+            .arg(&dx0)
+            .arg(&dy0)
+            .arg(&dw)
+            .arg(&dh)
+            .arg(&channel);
+        // SAFETY: matches `ep_demosaic_window(const float*, const uint8_t*, uint32_t ×7, float*,
+        // uint32_t ×5)`; `src` holds the sw·sh samples of `src_rect`, `pattern` cw·ch codes (read
+        // modulo cw and ch) and `out` dw·dh elements (checked above). The kernel reads mosaic
+        // pixels within 2 px of an output pixel, clamped to [0, w) × [0, h): all inside `need`,
+        // which `src_rect` contains (checked above).
+        unsafe { b.launch(self.launch_cfg(n)) }.map_err(cuda_err)?;
+        Ok(())
+    }
+
     /// Mean of the three planes of `img` (`n` pixels each) into `lum`.
     pub fn luminance3(
         &self,

@@ -1,7 +1,7 @@
 // EpicPhoton preparation kernels (ADR-008): demosaicing, luminance and reprojection.
 //
 // Each kernel mirrors a CPU function operation for operation, so GPU and CPU agree:
-// - ep_demosaic_bilinear  ↔ photon_processing::cfa (DemosaicMethod::Bilinear)
+// - ep_demosaic_bilinear, ep_demosaic_window ↔ photon_processing::cfa (DemosaicMethod::Bilinear)
 // - ep_luminance3         ↔ photon_app::prepare::luminance (three planes)
 // - ep_warp               ↔ photon_registration::warp::sample
 // f64 products and sums use the _rn intrinsics (no FMA contraction), like Rust.
@@ -13,12 +13,13 @@
 
 extern "C" {
 
-// Mean of the finite samples of colour `col` within `r` px of (x, y). Returns 1 with the mean
-// in *res, 2 when the colour exists there but has no finite sample (*res = NaN), 0 when the
-// colour does not occur in the window.
+// Mean of the finite samples of colour `col` within `r` px of the global pixel (x, y) of the
+// w × h mosaic, read from the window of sw columns at (sx0, sy0) that `src` holds (the whole
+// frame when the window is the frame). Returns 1 with the mean in *res, 2 when the colour exists
+// there but has no finite sample (*res = NaN), 0 when the colour does not occur in the window.
 __device__ int ep_neighbour_mean(const float* src, const uint8_t* pat, uint32_t cw, uint32_t ch,
-                                 uint32_t w, uint32_t h, uint32_t x, uint32_t y, uint8_t col,
-                                 uint32_t r, float* res)
+                                 uint32_t w, uint32_t h, uint32_t sx0, uint32_t sy0, uint32_t sw,
+                                 uint32_t x, uint32_t y, uint8_t col, uint32_t r, float* res)
 {
     const uint32_t y0 = y > r ? y - r : 0, y1 = (y + r < h - 1) ? y + r : h - 1;
     const uint32_t x0 = x > r ? x - r : 0, x1 = (x + r < w - 1) ? x + r : w - 1;
@@ -29,13 +30,30 @@ __device__ int ep_neighbour_mean(const float* src, const uint8_t* pat, uint32_t 
         for (uint32_t xx = x0; xx <= x1; ++xx) {
             if (pat[(yy % ch) * cw + (xx % cw)] != col) continue;
             any = 1;
-            const float v = src[(uint64_t)yy * w + xx];
+            const float v = src[(uint64_t)(yy - sy0) * sw + (xx - sx0)];
             if (isfinite(v)) { sum = __dadd_rn(sum, (double)v); count += 1u; }
         }
     }
     if (count > 0u) { *res = (float)(sum / (double)count); return 1; }
     if (any) { *res = EP_NAN; return 2; }
     return 0;
+}
+
+// Bilinear value of colour `c` at the global pixel (x, y) of the w × h mosaic (window as in
+// ep_neighbour_mean): the sample itself for its own colour (NaN if not finite), else the mean of
+// the colour within 1 px, else within 2 px, else NaN. Mirrors photon_processing::cfa::bilinear_at.
+__device__ float ep_cfa_bilinear_at(const float* src, const uint8_t* pat, uint32_t cw, uint32_t ch,
+                                    uint32_t w, uint32_t h, uint32_t sx0, uint32_t sy0,
+                                    uint32_t sw, uint32_t x, uint32_t y, uint8_t c)
+{
+    float v;
+    if (c == pat[(y % ch) * cw + (x % cw)]) {
+        v = src[(uint64_t)(y - sy0) * sw + (x - sx0)];
+        return isfinite(v) ? v : EP_NAN;
+    }
+    if (ep_neighbour_mean(src, pat, cw, ch, w, h, sx0, sy0, sw, x, y, c, 1u, &v) != 0) return v;
+    if (ep_neighbour_mean(src, pat, cw, ch, w, h, sx0, sy0, sw, x, y, c, 2u, &v) != 0) return v;
+    return EP_NAN;
 }
 
 // One-plane mosaic `src` (w × h) to three planes `out` (R, G, B). `pat` holds cw × ch colour
@@ -48,17 +66,26 @@ __global__ void ep_demosaic_bilinear(const float* __restrict__ src, float* __res
     const uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
     for (uint64_t i = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
         const uint32_t x = (uint32_t)(i % w), y = (uint32_t)(i / w);
-        const uint8_t own = pat[(y % ch) * cw + (x % cw)];
-        for (uint8_t c = 0; c < 3; ++c) {
-            float v;
-            if (c == own) {
-                v = src[i];
-                if (!isfinite(v)) v = EP_NAN;
-            } else if (ep_neighbour_mean(src, pat, cw, ch, w, h, x, y, c, 1u, &v) == 0) {
-                if (ep_neighbour_mean(src, pat, cw, ch, w, h, x, y, c, 2u, &v) == 0) v = EP_NAN;
-            }
-            out[c * n + i] = v;
-        }
+        for (uint8_t c = 0; c < 3; ++c)
+            out[c * n + i] = ep_cfa_bilinear_at(src, pat, cw, ch, w, h, 0u, 0u, w, x, y, c);
+    }
+}
+
+// Colour `c` of the output rectangle dw × dh at (dx0, dy0) of the w × h mosaic, read from the
+// window sw × sh at (sx0, sy0) that `src` holds (global coordinates: bit-identical to the same
+// pixels of ep_demosaic_bilinear). The window must contain the rectangle grown by 2 px, clamped
+// to the mosaic (the host checks it: `demosaic_source_rect`).
+__global__ void ep_demosaic_window(const float* __restrict__ src, const uint8_t* __restrict__ pat,
+                                   uint32_t cw, uint32_t ch, uint32_t w, uint32_t h,
+                                   uint32_t sx0, uint32_t sy0, uint32_t sw,
+                                   float* __restrict__ out, uint32_t dx0, uint32_t dy0,
+                                   uint32_t dw, uint32_t dh, uint32_t c)
+{
+    const uint64_t n = (uint64_t)dw * dh;
+    const uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
+    for (uint64_t i = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
+        const uint32_t x = dx0 + (uint32_t)(i % dw), y = dy0 + (uint32_t)(i / dw);
+        out[i] = ep_cfa_bilinear_at(src, pat, cw, ch, w, h, sx0, sy0, sw, x, y, (uint8_t)c);
     }
 }
 

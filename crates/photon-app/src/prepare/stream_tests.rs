@@ -231,7 +231,9 @@ fn a_streamed_stack_is_bit_identical_to_a_stack_of_intermediates() {
         Some(&dev),
         false,
     );
-    assert!(prep.accelerated && prep.streamed.is_some_and(|s| s.gpu_reprojection));
+    let report = prep.streamed.expect("streamed report");
+    assert!(prep.accelerated && report.gpu_reprojection && report.gpu_demosaic);
+    assert!(report.gpu_calls > 0 && report.gpu_kernel_s > 0.0);
     assert_identical(&kept, &streamed, "GPU");
     assert_eq!(
         dev.ledger().snapshot().in_use,

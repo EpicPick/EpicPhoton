@@ -569,3 +569,159 @@ fn a_warp_window_is_bit_identical_to_the_whole_frame_and_runs_on_a_sibling_strea
         }
     }
 }
+
+#[test]
+fn a_demosaic_window_is_bit_identical_to_the_cpu_and_refuses_short_windows() {
+    use photon_core::{Band, ImageF32, ImageGeometry, PlaneWindow};
+    use photon_processing::cfa::{CfaPattern, DemosaicMethod, demosaic, demosaic_source_rect};
+    let Some(dev) = device() else { return };
+    let sib = dev.sibling().unwrap();
+    let (w, h) = (301u64, 203u64);
+    let data = mosaic(w as usize, h as usize);
+    for name in ["RGGB", "GBRG", "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG"] {
+        let p = CfaPattern::parse(name).unwrap();
+        let side = if p.is_bayer() { 2u32 } else { 6 };
+        let codes: Vec<u8> = (0..side * side)
+            .map(|i| p.color((i % side) as usize, (i / side) as usize))
+            .collect();
+        let whole = demosaic(
+            &ImageF32 {
+                geometry: ImageGeometry::new(w, h, 1).unwrap(),
+                data: data.clone(),
+            },
+            &p,
+            DemosaicMethod::Bilinear,
+        )
+        .unwrap();
+        let mut pat = sib.alloc_zeros::<u8>(codes.len()).unwrap();
+        sib.upload(&codes, &mut pat).unwrap();
+        let mut src = sib.alloc_zeros::<f32>(data.len()).unwrap();
+        let mut out = sib.alloc_zeros::<f32>(data.len()).unwrap();
+        let windows = [
+            (0, 0, w, 13),
+            (0, 190, w, 13),
+            (100, 50, 57, 41),
+            (w - 5, h - 4, 5, 4),
+            (0, 0, 1, 1),
+        ];
+        for (x0, y0, cols, rows) in windows {
+            for channel in 0..3u32 {
+                let d = Band {
+                    channel,
+                    x0,
+                    y0,
+                    cols,
+                    rows,
+                };
+                let s = demosaic_source_rect(&d, w, h, &p, DemosaicMethod::Bilinear);
+                let mut cut = Vec::new();
+                for y in s.y0..s.y0 + s.rows {
+                    let a = (y * w + s.x0) as usize;
+                    cut.extend_from_slice(&data[a..a + s.cols as usize]);
+                }
+                sib.upload(&cut, &mut src).unwrap();
+                sib.demosaic_window(
+                    &src,
+                    &s,
+                    &pat,
+                    (side, side),
+                    w as u32,
+                    h as u32,
+                    &mut out,
+                    &d,
+                    channel,
+                )
+                .unwrap();
+                let mut got = vec![0f32; d.pixels_usize().unwrap()];
+                sib.download(&out, &mut got).unwrap();
+                let mut cpu = vec![0f32; got.len()];
+                let win = PlaneWindow::new(&cut, s, w, h).unwrap();
+                photon_processing::cfa::demosaic_window(
+                    &win,
+                    &p,
+                    DemosaicMethod::Bilinear,
+                    channel as u8,
+                    &d,
+                    &mut cpu,
+                )
+                .unwrap();
+                let plane = whole.plane(channel);
+                for (k, (g, c)) in got.iter().zip(&cpu).enumerate() {
+                    let (x, y) = (x0 + k as u64 % cols, y0 + k as u64 / cols);
+                    let full = plane[(y * w + x) as usize];
+                    let same =
+                        |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+                    assert!(
+                        same(*g, *c) && same(*g, full),
+                        "{name} c{channel} {d:?} at ({x}, {y}): GPU {g} CPU {c} whole {full}"
+                    );
+                }
+                // A window missing needed samples is refused before launch.
+                if s.x0 > 0 || s.x0 + s.cols < w {
+                    let short = Band {
+                        cols: s.cols - 1,
+                        x0: if s.x0 > 0 { s.x0 + 1 } else { s.x0 },
+                        ..s
+                    };
+                    assert!(
+                        sib.demosaic_window(
+                            &src,
+                            &short,
+                            &pat,
+                            (side, side),
+                            w as u32,
+                            h as u32,
+                            &mut out,
+                            &d,
+                            channel
+                        )
+                        .is_err()
+                    );
+                }
+            }
+        }
+        // Outputs outside the mosaic and channels beyond blue are refused.
+        let bad = Band {
+            channel: 0,
+            x0: w - 2,
+            y0: 0,
+            cols: 3,
+            rows: 1,
+        };
+        let all = Band {
+            channel: 0,
+            x0: 0,
+            y0: 0,
+            cols: w,
+            rows: h,
+        };
+        assert!(
+            sib.demosaic_window(
+                &src,
+                &all,
+                &pat,
+                (side, side),
+                w as u32,
+                h as u32,
+                &mut out,
+                &bad,
+                0
+            )
+            .is_err()
+        );
+        assert!(
+            sib.demosaic_window(
+                &src,
+                &all,
+                &pat,
+                (side, side),
+                w as u32,
+                h as u32,
+                &mut out,
+                &all,
+                3
+            )
+            .is_err()
+        );
+    }
+}

@@ -197,6 +197,19 @@ Machine : NVIDIA RTX 3090 24 Go (pilote 610.88), AMD Ryzen 9 3900X, 32 Go de RAM
 
 La machine servait à d'autres calculs GPU pendant ces mesures (une passe en flux a pris 745 s) : les temps montrent « pas plus lent », pas une accélération mesurée. Par rapport à la version précédente (`auto`, mêmes réglages), le seul changement numérique vient du fond de ciel mesuré sur les pixels d'origine : décalages par image modifiés de 0,005 σ (médiane), empilement décalé uniformément de −0,08 à −0,10 σ, et 0,003 % des pixels de plus de 1 σ (décisions de rejet sigma à la limite) ; aucune différence visible en 1:1 sur les images développées.
 
+**Empilement à la volée sur le GPU** (même session et même commande, 2026-12-03 ; GPU au repos, une passe de chauffe puis trois passes par version, alternées, médiane ; [méthode et tous les compteurs](docs/adr/ADR-012-streamed-preparation.md#gpu-demosaicing-and-two-streams-2026-12-03)) : les bandes sont désormais aussi dématricées sur le GPU, et deux flux GPU recouvrent les copies et les calculs.
+
+| | v0.1.0 | Maintenant |
+|---|---:|---:|
+| Étape d'empilement | 147,9 s | **50,3 s** (2,94×) |
+| … dont attente des bandes préparées | 139,5 s | 43,0 s |
+| Dématriçage CPU (secondes-fil) | 2062 | 0 |
+| Exécution complète (temps réel) | 306,3 s | **173,3 s** |
+| Pic de VRAM (= prévol) | 1108 Mo | 1240 Mo |
+| Résultat (stack et ses trois cartes) | — | identique bit à bit, les trois paires |
+
+L'exécution complète comprend les passes de préparation, elles aussi mesurées 36 s plus courtes (157,5 → 121,6 s) alors que leur code n'a pas changé et que leur première passe prend le même temps dans les deux versions ; cette part n'est pas revendiquée comme un gain.
+
 **Aperçu du Studio après une modification** (Orion, 3865 × 2561 RGB, déconvolution en cache), toujours identique bit à bit à un rendu sans cache :
 
 | Modification | Avant optimisation | Maintenant |
@@ -209,7 +222,7 @@ La machine servait à d'autres calculs GPU pendant ces mesures (une passe en flu
 
 **Gaia** : l'index aveugle du pack intégré se construit en 13,1 s (pic de mémoire de travail : 560 Mo). Le pack lui-même a demandé environ 35 minutes de téléchargement depuis les services TAP publics, d'où le choix de l'intégrer au programme.
 
-**Tests** : 161 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
+**Tests** : 162 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
 
 ---
 

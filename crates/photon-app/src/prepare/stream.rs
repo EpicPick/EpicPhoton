@@ -66,10 +66,15 @@ pub fn ram_bytes(
     Ok(masters * g.bytes(4)? + WORST_FRAMES * frame)
 }
 
-/// Device bytes of the GPU reprojection: one demosaiced window and one band, each at most a
-/// plane of the output.
+/// Sibling streams of the GPU path: while one uploads or downloads, the other computes.
+pub const GPU_STREAMS: u64 = 2;
+
+/// Device bytes of the GPU path: per stream a mosaic window, a demosaiced window and a band,
+/// each at most a plane of the output (bilinear demosaicing keeps the mosaic's size), and the
+/// CFA pattern.
 pub fn vram_bytes(output: ImageGeometry) -> Result<u64> {
-    Ok(2 * photon_cuda::granule_bytes(4 * output.plane_pixels()?))
+    let plane = photon_cuda::granule_bytes(4 * output.plane_pixels()?);
+    Ok(GPU_STREAMS * (3 * plane + photon_cuda::granule_bytes(36)))
 }
 
 struct Frame {
@@ -86,6 +91,11 @@ struct Timers {
     prepare: AtomicU64,
     reproject: AtomicU64,
     gpu_wait: AtomicU64,
+    gpu_upload: AtomicU64,
+    gpu_kernel: AtomicU64,
+    gpu_sync: AtomicU64,
+    gpu_download: AtomicU64,
+    gpu_calls: AtomicU64,
 }
 
 fn add(t: &AtomicU64, d: Duration) {
@@ -96,8 +106,12 @@ fn secs(t: &AtomicU64) -> f64 {
     t.load(Ordering::Relaxed) as f64 * 1e-9
 }
 
+/// One sibling stream of the GPU path and its buffers.
 struct GpuWarp {
     dev: CudaDevice,
+    /// Calibrated mosaic window and CFA codes (bilinear demosaicing on the device).
+    mosaic: Option<(DeviceBuffer<f32>, DeviceBuffer<u8>, u32)>,
+    /// Demosaiced window (or the source window when nothing is demosaiced).
     src: DeviceBuffer<f32>,
     out: DeviceBuffer<f32>,
 }
@@ -113,7 +127,10 @@ pub struct StreamSource {
     normalize: bool,
     input: ImageGeometry,
     output: ImageGeometry,
-    gpu: Option<Mutex<GpuWarp>>,
+    /// [`GPU_STREAMS`] streams when the reprojection runs on the GPU, else empty.
+    gpu: Vec<Mutex<GpuWarp>>,
+    /// The GPU path also demosaics (bilinear, on the device).
+    gpu_demosaic: bool,
     ram: Arc<Ledger>,
     working_budget: u64,
     timers: Timers,
@@ -158,16 +175,25 @@ impl StreamSource {
                 "the preparation lists a different number of included lights".into(),
             ));
         }
+        let cfa = cfa_of(frames)?;
+        let on_device = cfa
+            .as_ref()
+            .filter(|_| input.channels == 1 && o.demosaic == DemosaicMethod::Bilinear);
         let gpu = match device.filter(|_| prep.accelerated) {
-            Some(d) => match Self::gpu(d, est.output) {
-                Ok(g) => Some(Mutex::new(g)),
+            Some(d) => match (0..GPU_STREAMS)
+                .map(|_| Self::gpu(d, input, est.output, on_device))
+                .collect::<Result<Vec<_>>>()
+            {
+                Ok(g) => g,
                 Err(e) => {
                     tracing::warn!("streamed reprojection on the CPU: {e}");
-                    None
+                    Vec::new()
                 }
             },
-            None => None,
+            None => Vec::new(),
         };
+        let gpu_demosaic = gpu.first().is_some_and(|g| g.mosaic.is_some());
+        let gpu: Vec<_> = gpu.into_iter().map(Mutex::new).collect();
         let readers = if list.len() <= MAX_CACHED_READERS {
             (0..list.len()).map(|_| Mutex::new(None)).collect()
         } else {
@@ -177,23 +203,44 @@ impl StreamSource {
             frames: list,
             readers,
             masters,
-            cfa: cfa_of(frames)?,
+            cfa,
             demosaic: o.demosaic,
             interpolation: o.interpolation,
             normalize: o.normalize,
             input,
             output: est.output,
             gpu,
+            gpu_demosaic,
             ram,
             working_budget,
             timers: Timers::default(),
         })
     }
 
-    fn gpu(d: &CudaDevice, output: ImageGeometry) -> Result<GpuWarp> {
+    /// One stream's buffers. `cfa`: bilinear demosaicing on the device (the mosaic has the
+    /// output's size, so its windows fit a plane of the output).
+    fn gpu(
+        d: &CudaDevice,
+        input: ImageGeometry,
+        output: ImageGeometry,
+        cfa: Option<&CfaPattern>,
+    ) -> Result<GpuWarp> {
         let dev = d.sibling()?;
         let plane = output.plane_pixels_usize()?;
+        let mosaic = match cfa {
+            Some(p) if input.plane_pixels()? <= output.plane_pixels()? => {
+                let side = if p.is_bayer() { 2 } else { 6 };
+                let codes: Vec<u8> = (0..side * side)
+                    .map(|i| p.color(i % side, i / side))
+                    .collect();
+                let mut pat = dev.alloc_zeros::<u8>(codes.len())?;
+                dev.upload(&codes, &mut pat)?;
+                Some((dev.alloc_zeros::<f32>(plane)?, pat, side as u32))
+            }
+            _ => None,
+        };
         Ok(GpuWarp {
+            mosaic,
             src: dev.alloc_zeros::<f32>(plane)?,
             out: dev.alloc_zeros::<f32>(plane)?,
             dev,
@@ -202,18 +249,24 @@ impl StreamSource {
 
     /// True when the reprojection runs on the GPU.
     pub fn accelerated(&self) -> bool {
-        self.gpu.is_some()
+        !self.gpu.is_empty()
     }
 
     /// What the source did: device, RAM peak and the thread-seconds of each step.
     pub fn report(&self) -> super::StreamReport {
         super::StreamReport {
-            gpu_reprojection: self.gpu.is_some(),
+            gpu_reprojection: !self.gpu.is_empty(),
+            gpu_demosaic: self.gpu_demosaic,
             ram_peak: self.ram.snapshot().peak,
             read_s: secs(&self.timers.read),
             calibrate_demosaic_s: secs(&self.timers.prepare),
             reproject_s: secs(&self.timers.reproject),
             gpu_wait_s: secs(&self.timers.gpu_wait),
+            gpu_upload_s: secs(&self.timers.gpu_upload),
+            gpu_kernel_s: secs(&self.timers.gpu_kernel),
+            gpu_sync_s: secs(&self.timers.gpu_sync),
+            gpu_download_s: secs(&self.timers.gpu_download),
+            gpu_calls: self.timers.gpu_calls.load(Ordering::Relaxed),
         }
     }
 
@@ -297,7 +350,11 @@ impl StreamSource {
                 });
         }
         let (iw, ih) = (self.input.width, self.input.height);
+        let f = &self.frames[k];
+        let on_gpu = f.moved.is_some() && !self.gpu.is_empty();
         let demosaiced = match &self.cfa {
+            // The GPU path demosaics the calibrated mosaic window on the device.
+            Some(_) if on_gpu && self.gpu_demosaic => src,
             Some(p) if self.demosaics() => {
                 let mut out = vec![0f32; d.pixels_usize()?];
                 let win = PlaneWindow::new(&src, s, iw, ih)?;
@@ -308,34 +365,14 @@ impl StreamSource {
         };
         let t2 = Instant::now();
         add(&self.timers.prepare, t2 - t1);
-        let f = &self.frames[k];
         let (ow, oh) = (self.output.width, self.output.height);
-        match (&f.moved, &self.gpu) {
-            (Some(t), Some(gpu)) => {
-                let mut g = gpu
-                    .lock()
-                    .map_err(|_| PhotonError::InvalidParameter("GPU lock poisoned".into()))?;
-                add(&self.timers.gpu_wait, t2.elapsed());
-                let GpuWarp { dev, src, out } = &mut *g;
-                dev.upload(&demosaiced, src)?;
-                dev.warp_window(
-                    src,
-                    &d,
-                    ow as u32,
-                    oh as u32,
-                    1,
-                    out,
-                    band,
-                    [t.a, t.b, t.c, t.d, t.tx, t.ty],
-                    self.interpolation == Interpolation::Lanczos3,
-                )?;
-                dev.download(out, slot)?;
-            }
-            (Some(t), None) => {
+        match &f.moved {
+            Some(t) if on_gpu => self.gpu_frame(k, t, &s, &d, band, &demosaiced, slot)?,
+            Some(t) => {
                 let win = PlaneWindow::new(&demosaiced, d, ow, oh)?;
                 warp_window(&win, t, band, self.interpolation, slot)?;
             }
-            (None, _) => slot.copy_from_slice(&demosaiced),
+            None => slot.copy_from_slice(&demosaiced),
         }
         add(&self.timers.reproject, t2.elapsed());
         if self.normalize {
@@ -345,6 +382,70 @@ impl StreamSource {
             }
         }
         Ok(s.pixels()? * 4)
+    }
+
+    /// The GPU part of frame `k`'s band on the first free stream: upload `host` (the calibrated
+    /// mosaic window `s` when the device demosaics, else the demosaiced window `d`), demosaic
+    /// into `d`, reproject into `band`, download into `slot`.
+    #[allow(clippy::too_many_arguments)]
+    fn gpu_frame(
+        &self,
+        k: usize,
+        t: &Affine,
+        s: &Band,
+        d: &Band,
+        band: &Band,
+        host: &[f32],
+        slot: &mut [f32],
+    ) -> Result<()> {
+        let t0 = Instant::now();
+        let poisoned = |_| PhotonError::InvalidParameter("GPU lock poisoned".into());
+        let mut g = match self.gpu.iter().find_map(|m| m.try_lock().ok()) {
+            Some(g) => g,
+            None => self.gpu[k % self.gpu.len()].lock().map_err(poisoned)?,
+        };
+        let t1 = Instant::now();
+        add(&self.timers.gpu_wait, t1 - t0);
+        let (iw, ih) = (self.input.width as u32, self.input.height as u32);
+        let (ow, oh) = (self.output.width as u32, self.output.height as u32);
+        let GpuWarp {
+            dev,
+            mosaic,
+            src,
+            out,
+        } = &mut *g;
+        let mut on_device = mosaic.as_mut().filter(|_| self.gpu_demosaic);
+        match &mut on_device {
+            Some((m, _, _)) => dev.upload(host, m)?,
+            None => dev.upload(host, src)?,
+        }
+        let t2 = Instant::now();
+        add(&self.timers.gpu_upload, t2 - t1);
+        let e0 = dev.mark()?;
+        if let Some((m, pat, side)) = on_device {
+            dev.demosaic_window(m, s, pat, (*side, *side), iw, ih, src, d, band.channel)?;
+        }
+        dev.warp_window(
+            src,
+            d,
+            ow,
+            oh,
+            1,
+            out,
+            band,
+            [t.a, t.b, t.c, t.d, t.tx, t.ty],
+            self.interpolation == Interpolation::Lanczos3,
+        )?;
+        let e1 = dev.mark()?;
+        dev.synchronize()?;
+        let t3 = Instant::now();
+        add(&self.timers.gpu_sync, t3 - t2);
+        let ns = (e1.secs_since(&e0)? * 1e9) as u64;
+        self.timers.gpu_kernel.fetch_add(ns, Ordering::Relaxed);
+        dev.download(out, slot)?;
+        add(&self.timers.gpu_download, t3.elapsed());
+        self.timers.gpu_calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 }
 

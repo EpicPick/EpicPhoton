@@ -132,6 +132,8 @@ pub struct Preparation {
 pub struct StreamReport {
     /// Reprojection on the GPU (sibling stream); calibration and demosaicing run on the CPU.
     pub gpu_reprojection: bool,
+    /// Bilinear demosaicing on the GPU too (then `calibrate_demosaic_s` is calibration only).
+    pub gpu_demosaic: bool,
     /// Peak of the streamed source's RAM ledger (masters and working sets).
     pub ram_peak: u64,
     /// Thread-seconds (summed over frames prepared in parallel) reading source windows,
@@ -141,6 +143,14 @@ pub struct StreamReport {
     pub calibrate_demosaic_s: f64,
     pub reproject_s: f64,
     pub gpu_wait_s: f64,
+    /// GPU path, serialised: host seconds uploading windows, waiting for the reprojection
+    /// (launch to completion) and downloading bands; device seconds of the kernels (CUDA
+    /// events); number of device calls.
+    pub gpu_upload_s: f64,
+    pub gpu_sync_s: f64,
+    pub gpu_download_s: f64,
+    pub gpu_kernel_s: f64,
+    pub gpu_calls: u64,
 }
 
 /// Resource needs of a preparation, for the preflight.
