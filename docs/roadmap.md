@@ -75,6 +75,7 @@ job. ⬜
 | P4-2 | Background neutralization and color-preserving stretch | Use valid background samples; compare channel balance and hue before/after stretch; leave linear source untouched | 🟡 background neutralisation, gradient removal, linked/unlinked stretch on a copy; hue comparison test pending |
 | P4-3 | SCNR | Opt-in chromatic noise reduction with adjustable strength; test preservation of genuine green signal and bright-star colors | 🟡 average-neutral SCNR with strength; only excess green is reduced (tested); star-colour validation pending |
 | P4-4 | Star mask | Generate and display the mask; use it to protect stars during Develop operations; validate on synthetic stars and crowded fields | ✅ mask from measured stars (model radius, or the measured profile's end, at most 3×), used by star reduction (masked erosion floored at the local background) and kept out of Detail; displayed in the Studio (Develop · Star mask, with Compare before/after); synthetic tests, Orion, M31, IC 1805 checked at 1:1 |
+| P4-5 | Guidance for beginners | Every setting of Align, Stack and Develop explained in plain words; recommended choices named; resource plan readable without jargon; Develop renders without stale work | ✅ Simple / Expert (ADR-004, 2026-12-02): what will be done, essentials only in Simple, every setting explained in Expert; "Will it fit?"; one preview render at a time, newest wins, Live preview tick box and Render button |
 
 ## Comparison references
 

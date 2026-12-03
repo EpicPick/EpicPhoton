@@ -145,3 +145,35 @@ CFA patterns or mosaic and non-mosaic frames"). The default output now falls bac
 `Pictures\EpicPhoton\<session>` whenever it would hold or lie inside a source folder, and a
 folder chosen with **Change…** that does is refused with the reason (test
 `the_output_never_holds_or_lies_inside_the_originals`).
+
+## Amendment 2026-12-02 — Simple / Expert, explained settings, live preview
+
+Beginners did not know what the settings of Align, Stack and Develop do. Three directions were
+rendered (`apps/mockups`, `--scene help-a|help-b|help-c`: a sentence under every setting, a "?"
+beside each label, a Simple / Expert switch); the product owner chose **Simple / Expert**.
+
+- **Simple** (default) shows, per step, a card saying in plain words what will be done with the
+  current settings ("What will be done", or "Measured on your image" for Develop's automatic
+  settings), and only the essentials: none for Align and Stack, noise reduction, star
+  reduction, background level and saturation for Develop, each with its sentence. "All
+  settings" switches to Expert.
+- **Expert** shows every setting with its one-line explanation; Align and Stack name the
+  recommended choice ("✓ Recommended: …", text and mark, never colour alone).
+- The switch is one state for the three steps (`Work::expert`).
+- Stack's resource plan becomes **"Will it fit?"**: graphics memory, RAM and disk against the
+  budgets with a verdict ("fits", "does not fit", "unknown"), one sentence on out-of-core bands
+  ("…processed in 18 bands. The result is identical…"). The full figures with their sources stay
+  in a **Details** section in Expert. Preflight warnings are titled "Note" (they were all titled
+  "Out-of-core, exact", whatever they said).
+- New `photon-ui` components: `mode_switch`, `setting_header`, `help_text`, `summary_card`,
+  `fit_row`.
+
+**Develop preview.** Every edit used to start a full render in a new thread; a burst of edits
+ran stale renders in parallel, slowing each other. The engine now has one preview worker
+(`photon_app::preview_worker`): the newest request wins, a request replacing one that waits
+discards it, one arriving during a render cancels it at the next stage boundary, and edits
+closer than 0.4 s apart give one render after a 0.4 s quiet time (a single edit after a pause
+renders at once, so curves stay immediate). Develop has a **Live preview** tick box (ticked by
+default, the product owner's choice) and a **Render preview** button; unticked, edits are
+recorded in the history and the panel says "Changes not rendered yet" until the button is
+pressed. Test: `a_burst_of_requests_renders_the_newest_and_skips_the_ones_replaced_while_waiting`.

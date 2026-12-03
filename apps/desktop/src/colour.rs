@@ -21,7 +21,7 @@ impl App {
         if !on {
             self.work.gaia_wanted = false;
             self.work.develop.sky = None;
-            self.develop_preview();
+            self.render_preview();
             return;
         }
         self.work.gaia_wanted = true;
@@ -48,7 +48,7 @@ impl App {
     fn render_gaia(&mut self, hint: SkyHint) {
         self.work.develop.sky = Some(hint);
         self.work.colour_pending = true;
-        self.develop_preview();
+        self.render_preview();
     }
 
     /// Looks up the object's name typed in the field (online; only the name is sent).

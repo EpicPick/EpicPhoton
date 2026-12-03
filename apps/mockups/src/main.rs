@@ -5,6 +5,7 @@
 mod colour;
 mod compare;
 mod curves;
+mod help;
 mod import;
 mod layouts;
 mod pack;
@@ -36,6 +37,9 @@ enum Variant {
     PackA,
     PackB,
     PackC,
+    HelpA,
+    HelpB,
+    HelpC,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -463,6 +467,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         Variant::PackA => pack::settings_section(&t, s),
         Variant::PackB => pack::offered_in_develop(&t, s),
         Variant::PackC => pack::status_chip(&t, s),
+        Variant::HelpA => help::inline(&t, s),
+        Variant::HelpB => help::tooltips(&t, s),
+        Variant::HelpC => help::simple_expert(&t, s),
     }
 }
 
@@ -482,6 +489,17 @@ fn main() {
             ("compare-a", |s| s.variant = Variant::CompareA),
             ("colour-a", |s| s.variant = Variant::ColourA),
             ("pack-a", |s| s.variant = Variant::PackA),
+            ("help-a", |s| s.variant = Variant::HelpA),
+            ("help-b", |s| s.variant = Variant::HelpB),
+            ("help-c", |s| s.variant = Variant::HelpC),
+            ("help-a-light", |s| {
+                s.variant = Variant::HelpA;
+                s.light = true;
+            }),
+            ("help-c-light", |s| {
+                s.variant = Variant::HelpC;
+                s.light = true;
+            }),
             ("pack-b", |s| s.variant = Variant::PackB),
             ("pack-c", |s| s.variant = Variant::PackC),
             ("pack-a-light", |s| {

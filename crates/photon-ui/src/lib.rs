@@ -10,9 +10,11 @@
 mod components;
 mod curve;
 mod form;
+mod guide;
 mod theme;
 
 pub use components::*;
 pub use curve::{CurveGesture, GRAB_RADIUS, curve_editor};
 pub use form::{checkbox, text_field};
+pub use guide::{fit_row, help_text, mode_switch, setting_header, summary_card};
 pub use theme::{Theme, Tone, font};

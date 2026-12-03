@@ -23,6 +23,7 @@ pub mod gaia_pack;
 pub mod photometric;
 pub mod pipeline;
 pub mod prepare;
+mod preview_worker;
 pub mod psf;
 #[cfg(feature = "camera-raw")]
 pub mod raw;

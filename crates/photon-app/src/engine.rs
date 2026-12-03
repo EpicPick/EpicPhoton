@@ -32,6 +32,8 @@ pub struct Engine {
     /// Set to stop the running Gaia pack install.
     pack_cancel: Arc<std::sync::atomic::AtomicBool>,
     sampler: Option<Sampler>,
+    /// Develop previews: one at a time, the newest request wins.
+    preview: crate::preview_worker::PreviewWorker,
 }
 
 /// Shared between the worker (writes) and the telemetry sink (reads).
@@ -77,6 +79,7 @@ impl Engine {
                 }
             })
         };
+        let (tx_preview, notify_preview) = (tx.clone(), notify.clone());
         Engine {
             events,
             tx,
@@ -87,6 +90,7 @@ impl Engine {
             next_plan: AtomicU64::new(1),
             pack_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sampler: Some(sampler),
+            preview: crate::preview_worker::PreviewWorker::spawn(tx_preview, notify_preview),
         }
     }
 
@@ -193,23 +197,12 @@ impl Engine {
                 mask_tint,
             } => {
                 let seq = self.next_plan.fetch_add(1, Ordering::Relaxed);
-                let (tx, notify) = (self.tx.clone(), self.notify.clone());
-                std::thread::spawn(move || {
-                    let ev = match crate::develop::preview(
-                        &image,
-                        &params,
-                        max_side,
-                        "Developed".into(),
-                        Some(mask_tint),
-                    ) {
-                        Ok(preview) => Event::Developed { seq, preview },
-                        Err(e) => Event::DevelopFailed {
-                            seq,
-                            error: e.to_string(),
-                        },
-                    };
-                    let _ = tx.send(ev);
-                    notify();
+                self.preview.submit(crate::preview_worker::Job {
+                    seq,
+                    image,
+                    params,
+                    max_side,
+                    mask_tint,
                 });
                 Some(seq)
             }

@@ -8,7 +8,9 @@
 //! `epicphoton-studio --snap out.png --scene stack --size 1600x1000` with
 //! `EPICPHOTON_DEMO_DIR` pointing at a FITS folder. Scenes run the real services synchronously.
 
+mod align;
 mod colour;
+mod develop;
 mod develop_tools;
 mod history;
 mod import_flow;
@@ -18,6 +20,7 @@ mod pack;
 mod panels;
 mod screens;
 mod shell;
+mod stack;
 mod state;
 mod steps;
 mod viewport;
@@ -141,6 +144,8 @@ fn on_key(s: &mut App, k: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Headless scenes populated by the real services (no engine threads, deterministic).
 fn demo(s: &mut App, step: Step) {
+    // Captures: EPICPHOTON_DEMO_EXPERT=1 shows every setting (Expert mode).
+    s.work.expert = std::env::var_os("EPICPHOTON_DEMO_EXPERT").is_some();
     let Some(dir) = std::env::var_os("EPICPHOTON_DEMO_DIR").map(std::path::PathBuf::from) else {
         return;
     };

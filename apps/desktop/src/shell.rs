@@ -241,7 +241,7 @@ pub fn rail(t: &Theme, s: &App) -> El {
                 s.step = step;
                 s.tab = Tab::Project;
                 if step == Step::Develop {
-                    s.develop_preview();
+                    s.render_preview();
                 }
             })
             .child(

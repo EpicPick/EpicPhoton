@@ -209,7 +209,7 @@ La machine servait à d'autres calculs GPU pendant ces mesures (une passe en flu
 
 **Gaia** : l'index aveugle du pack intégré se construit en 13,1 s (pic de mémoire de travail : 560 Mo). Le pack lui-même a demandé environ 35 minutes de téléchargement depuis les services TAP publics, d'où le choix de l'intégrer au programme.
 
-**Tests** : 160 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
+**Tests** : 161 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
 
 ---
 

@@ -51,6 +51,13 @@ pub struct Work {
     /// How the last preview calibrated colour, and the Gaia measurement when it succeeded.
     pub colour_note: String,
     pub photometric: Option<photon_processing::develop::PhotometricColour>,
+    /// Every setting shown with its explanation (Expert), or what will be done and the
+    /// essentials only (Simple, the default).
+    pub expert: bool,
+    /// Develop renders after every edit (default); otherwise on "Render preview" only.
+    pub live_preview: bool,
+    /// Edits made since the shown rendering (live preview off).
+    pub preview_stale: bool,
 }
 
 impl Default for Work {
@@ -80,6 +87,9 @@ impl Default for Work {
             colour_pending: false,
             colour_note: String::new(),
             photometric: None,
+            expert: false,
+            live_preview: true,
+            preview_stale: false,
         }
     }
 }
@@ -136,8 +146,21 @@ impl App {
         self.replan();
     }
 
-    /// Renders the develop preview of the current stack into the viewport.
+    /// After a Develop edit: renders at once with live preview, otherwise records the edit and
+    /// marks the shown rendering as out of date.
     pub fn develop_preview(&mut self) {
+        if self.work.live_preview {
+            self.render_preview();
+        } else {
+            self.work.history.record(&self.work.develop);
+            self.work.preview_stale = true;
+        }
+    }
+
+    /// Renders the develop preview of the current stack into the viewport (the engine keeps
+    /// only the newest request).
+    pub fn render_preview(&mut self) {
+        self.work.preview_stale = false;
         self.work.history.record(&self.work.develop);
         // Any other edit makes the kept median-star rendering stale: the split goes back to
         // before | developed.

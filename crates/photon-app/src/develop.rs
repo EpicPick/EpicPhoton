@@ -248,6 +248,7 @@ fn linear_shared(
     let post = crate::develop_cache::post(img, p, need_mask, || {
         linear_base(img, p).map(|(out, report)| (out, report, None))
     })?;
+    crate::preview_worker::checkpoint()?;
     let (mut out, mut report) = (post.out, post.report);
     let stars = if need_mask { post.mask } else { None };
     if let Some(s) = &stars
@@ -303,6 +304,7 @@ fn linear_base(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopRe
     let (out, report) = match cached {
         Some(hit) => hit,
         None => {
+            crate::preview_worker::checkpoint()?;
             let fresh = linear_pre(img, p)?;
             if let Ok(mut c) = PRE_CACHE.lock() {
                 *c = Some(PreCache {
@@ -314,6 +316,7 @@ fn linear_base(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopRe
             fresh
         }
     };
+    crate::preview_worker::checkpoint()?;
     develop_linear_post(out, report, p)
 }
 
@@ -658,7 +661,9 @@ pub fn preview(
     // Everything before the curves comes from the render cache when only the curves changed.
     let cached = crate::develop_cache::render(crate::develop_cache::render_key(img, p), || {
         let (lin, report, stars) = linear_shared(img, p)?;
+        crate::preview_worker::checkpoint()?;
         let (mode, basis) = resolve_stretch_measured(&lin, p.stretch)?;
+        crate::preview_worker::checkpoint()?;
         let (r, _) = photon_processing::develop::render_measured(
             &lin,
             mode,
