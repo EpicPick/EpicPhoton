@@ -107,11 +107,11 @@ Hot pixels (FWHM < 1 px), trails (e > 0.8), stars touching the border or missing
 
 ### 3. Registration ([ADR-008](docs/adr/ADR-008-preparation-registration-develop.md))
 
-Triangles of the brightest stars are described by their side ratios (invariant under translation, rotation and scale); matches vote in a deterministic RANSAC for a similarity (or affine, or mirrored for meridian flips), refined by least squares on every pair. Frames are reprojected with **Lanczos-3**, $L(x)=\mathrm{sinc}(x)\,\mathrm{sinc}(x/3)$ for $|x|<3$, clamped against ringing, on the GPU; pixels outside a frame are NaN, and a coverage map is kept. On 24 synthetic frames dithered by ±15 px and ±0.3°, the registered stack keeps FWHM 4.38 px (single frame 4.44) and SNR 50.8; unregistered it would be FWHM 6.25 px, SNR 9.9.
+Triangles of the brightest stars are described by their side ratios (invariant under translation, rotation and scale); matches vote in a deterministic RANSAC for a similarity (or affine, or mirrored for meridian flips), refined by least squares on every pair. Frames are reprojected with **Lanczos-3**, $L(x)=\mathrm{sinc}(x)\,\mathrm{sinc}(x/3)$ for $|x|<3$, clamped against ringing, on the GPU; pixels outside a frame are NaN, and a coverage map is kept. **Nothing is written between preparation and stacking** ([ADR-012](docs/adr/ADR-012-streamed-preparation.md)): for each band the stacker reads only the window of every source that band needs, then calibrates, demosaics, reprojects and normalises it on the fly. Every step works in the frame's global coordinates, so the result is bit-identical to stacking aligned intermediates written to disk; those are written only on request (`--keep-aligned`). On 24 synthetic frames dithered by ±15 px and ±0.3°, the registered stack keeps FWHM 4.38 px (single frame 4.44) and SNR 50.8; unregistered it would be FWHM 6.25 px, SNR 9.9.
 
 ### 4. Normalisation and weights
 
-One photometric scale per frame from matched stars, $s_i = 1/\mathrm{median}(F_{i,k}/F_{\mathrm{ref},k})$ (transparency, exposure); one offset per channel so the exact sky median over the area **every frame covers** (convex-polygon intersection) equals the reference's. Weights are equal or $w_i = 1/(\sigma_i s_i)^2$, normalised to a maximum of 1. All are written in the manifest.
+One photometric scale per frame from matched stars, $s_i = 1/\mathrm{median}(F_{i,k}/F_{\mathrm{ref},k})$ (transparency, exposure); one offset per channel so the exact sky median over the area **every frame covers** (convex-polygon intersection), taken on each frame's own samples of that area before reprojection, equals the reference's. Weights are equal or $w_i = 1/(\sigma_i s_i)^2$, normalised to a maximum of 1. All are written in the manifest.
 
 ### 5. Stacking ([ADR-001 §6](docs/adr/ADR-001-epicphoton.md))
 
@@ -186,6 +186,17 @@ Machine: NVIDIA RTX 3090 24 GB (driver 610.88), AMD Ryzen 9 3900X, 32 GB RAM, NV
 | M42 (Canon CR2) | 134 × 30 s | 309 s | RAW conversion 31 s; other jobs ran at the same time, so this is an upper bound |
 | M31 (binned FITS) | 10 | 13 s | |
 
+**Disk of a prepared stack** (IC 1805, 420 × 2117×3799 Seestar FITS, 6.49 GB; `stack --register --algo sigma`; free space of the output volume sampled every 0.25 s; one warm-up run, then three runs per mode, alternated):
+
+| | Aligned intermediates (`--keep-aligned`) | Bands prepared on the fly (default, [ADR-012](docs/adr/ADR-012-streamed-preparation.md)) |
+|---|---:|---:|
+| Disk peak (result included) | 42.2 GB | **0.4 GB** |
+| Stacked image | — | bit-identical (0 of 24.9 M samples differ, all three runs) |
+| Extra RAM of the preparation | one frame at a time | 0.27 GB (measured ledger peak) |
+| Wall time, median of 3 | 653 s | 488 s |
+
+The machine was used for other GPU work during these runs (one streamed run took 745 s), so the times show "not slower", not a measured speed-up. Against the previous version (`auto`, same settings), the only numerical change is the background measured on native samples: per-frame offsets moved by 0.005 σ (median), the stack by a uniform −0.08 to −0.10 σ, and 0.003 % of pixels by more than 1 σ (sigma-clipping decisions at the limit); the developed images show no visible difference at 1:1.
+
 **Studio preview after one edit** (Orion, 3865 × 2561 RGB, deconvolution cached), all bit-identical to an uncached render:
 
 | Edit | Before optimisation | Now |
@@ -198,7 +209,7 @@ Machine: NVIDIA RTX 3090 24 GB (driver 610.88), AMD Ryzen 9 3900X, 32 GB RAM, NV
 
 **Gaia**: blind index of the built-in pack built in 13.1 s (peak working set 560 MB); the pack itself took about 35 minutes to download once from the public TAP services, which is why it ships inside the program.
 
-**Tests**: 153 automated tests (GPU vs CPU, out-of-core invariance, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
+**Tests**: 160 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
 
 ---
 

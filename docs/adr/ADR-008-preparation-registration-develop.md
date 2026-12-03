@@ -29,6 +29,11 @@ the existing engine then stacks (any algorithm, CUDA or CPU, out-of-core, unchan
    `<output folder>/aligned-<stamp>` and are deleted after the stack, on failure or on
    cancellation, unless the user keeps them.
 
+> **Amended by [ADR-012](ADR-012-streamed-preparation.md) (2026-12-02):** by default nothing is
+> written. Pass 2 only measures the backgrounds; the stack prepares each band on the fly from a
+> window of every light, bit-identical to the intermediates. Intermediates are written only when
+> the user keeps them.
+
 Preparation runs whenever registration is enabled or the lights are CFA mosaics. The preflight
 adds the per-frame working set (RAM, exact) and the intermediates (disk, exact) to the stack
 plan computed on stand-ins of the intermediates; either one not fitting is a blocker. At run
@@ -75,7 +80,8 @@ back to the CPU path (logged).
 One scale per frame, `1 / median(flux_frame / flux_reference)` over matched stars
 (transparency, exposure), applied to all channels; one offset per channel so the sky background,
 the exact median over the area **every included frame covers** (convex polygon intersection),
-equals the reference's. Weights: equal, or `1 / (σ·scale)²` normalised to a maximum of 1. Scales,
+equals the reference's. *Since ADR-012 the median is taken over the frame's own samples of that
+area (the polygon mapped into the frame), before reprojection.* Weights: equal, or `1 / (σ·scale)²` normalised to a maximum of 1. Scales,
 offsets and weights are written in the intermediates' headers and the stack manifest.
 
 ### Exact median (`ep_median`, `photon_cpu::median`)

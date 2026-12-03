@@ -1,56 +1,111 @@
-//! Stacks with preparation (ADR-008): the preflight of the whole chain, and its execution
-//! (prepare → replan on the intermediates → stack → export → clean up).
+//! Stacks with preparation (ADR-008, ADR-012): the preflight of the whole chain, and its
+//! execution (prepare → replan → stack → export). By default nothing is written between the
+//! steps: the stack prepares each band on the fly from the lights ([`StreamSource`]). With
+//! `keep_intermediates` the aligned frames are written as FITS, stacked and kept.
 
+use crate::prepare::stream::{self, StreamSource};
 use crate::prepare::{self, Preparation, PrepareOptions, Weighting};
-use crate::services::compute_stack;
+use crate::services::{Reserved, compute_stack_with};
 use photon_core::units::decimal;
-use photon_core::{CancelToken, FrameInfo, PhotonError, Result, SampleFormat};
+use photon_core::{CancelToken, FrameInfo, PhotonError, Result};
 use photon_cuda::CudaDevice;
 use photon_resources::{Blocker, Confidence, Estimate, EstimateLine, Ledger};
-use photon_stacking::{ExportExtra, ExportReport, Plan, Progress, StackOutput, StackParams};
+use photon_stacking::{
+    BackendKind, ExportExtra, ExportReport, Plan, Progress, StackOutput, StackParams, TransferMode,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Stand-ins for the intermediates `prepare` will write, so the stack can be planned first.
-fn virtual_frames(frames: &[FrameInfo], est: &prepare::PrepareEstimate) -> Vec<FrameInfo> {
+/// Plans a stack of `frames` with `params`, `Reserved` bytes taken off the budgets (the
+/// application's `services::plan_stack_reserved` with its policy, availability and device).
+pub type Replan<'a> = dyn Fn(&[FrameInfo], &StackParams, Reserved) -> Result<Plan> + 'a;
+
+/// Stand-ins for the prepared frames, so the stack can be planned first: the intermediates
+/// `prepare` will write, or the lights as the streamed stack will see them.
+fn virtual_frames(
+    frames: &[FrameInfo],
+    est: &prepare::PrepareEstimate,
+    streamed: bool,
+) -> Vec<FrameInfo> {
     frames
         .iter()
-        .map(|f| FrameInfo {
-            geometry: est.output,
-            sample: SampleFormat::F32,
-            bayer_pattern: None,
-            path: f.path.with_extension("aligned.fits"),
-            bzero: 0.0,
-            bscale: 1.0,
-            blank: None,
-            band_read_factor: 1,
-            ..f.clone()
+        .map(|f| {
+            let mut v = stream::frame_info(f, est.output, f.id);
+            if !streamed {
+                v.path = f.path.with_extension("aligned.fits");
+            }
+            v
         })
         .collect()
 }
 
-/// The stack parameters applied to the intermediates: calibration is already done.
-fn stack_params(params: &StackParams, prep: Option<&Preparation>) -> StackParams {
+/// The stack parameters applied to the prepared frames: calibration is already done, and a
+/// streamed stack receives decoded samples from its source.
+fn stack_params(params: &StackParams, prep: Option<&Preparation>, streamed: bool) -> StackParams {
     let mut p = params.clone();
     p.calibration = None;
     p.weights = prep
         .filter(|p| p.options.weighting != Weighting::Equal)
         .map(|p| p.weights.clone());
+    if streamed {
+        p.transfer = TransferMode::HostDecode;
+    }
     p
 }
 
-/// Preflight of a prepared stack: the stack plan on the future intermediates, plus the
-/// preparation's RAM working set and temporary disk, with blockers when they do not fit.
+/// Preflight of a prepared stack: the stack plan on the future prepared frames, plus the
+/// preparation's RAM working set, the streamed source's memory or the intermediates' disk,
+/// with blockers when they do not fit.
 pub fn plan_prepared(
     frames: &[FrameInfo],
     params: &StackParams,
     opts: &PrepareOptions,
-    replan: &dyn Fn(&[FrameInfo], &StackParams) -> Result<Plan>,
+    replan: &Replan,
 ) -> Result<Plan> {
     let est = prepare::estimate(frames, params.calibration.as_ref(), opts)?;
-    let virt = virtual_frames(frames, &est);
-    let mut plan = replan(&virt, &stack_params(params, None))?;
+    let streamed = !opts.keep_intermediates;
+    let virt = virtual_frames(frames, &est, streamed);
+    let reserved = if streamed {
+        Reserved {
+            ram: stream::ram_bytes(frames, params.calibration.as_ref(), opts)?,
+            vram: if params.backend == BackendKind::Cuda {
+                stream::vram_bytes(est.output)?
+            } else {
+                0
+            },
+        }
+    } else {
+        Reserved::default()
+    };
+    let mut plan = replan(&virt, &stack_params(params, None, streamed), reserved)?;
     let pf = &mut plan.preflight;
+    if streamed {
+        pf.ram_lines.push(EstimateLine {
+            label: "Streamed preparation (masters + working sets)".into(),
+            value: Estimate::exact(reserved.ram),
+            confidence: Confidence::Exact,
+            source: format!(
+                "masters and up to {} whole-frame source and demosaiced windows; bands of several frames are prepared in parallel within this budget",
+                stream::WORST_FRAMES
+            ),
+        });
+        pf.ram_peak = Estimate::range(
+            pf.ram_peak.low + reserved.ram,
+            pf.ram_peak.high + reserved.ram,
+        );
+        if reserved.vram > 0 {
+            pf.vram_lines.push(EstimateLine {
+                label: "Streamed reprojection (one window + one band)".into(),
+                value: Estimate::exact(reserved.vram),
+                confidence: Confidence::Exact,
+                source: format!("two {} planes in 32-bit float", est.output),
+            });
+            pf.vram_peak = Estimate::range(
+                pf.vram_peak.low + reserved.vram,
+                pf.vram_peak.high + reserved.vram,
+            );
+        }
+    }
     if let Some(c) = params.calibration.as_ref() {
         let (w, b) = c.check(frames);
         pf.warnings.extend(w);
@@ -80,20 +135,25 @@ pub fn plan_prepared(
             resolution: "Close applications, raise the RAM budget in Settings, or use super-pixel demosaicing.".into(),
         });
     }
-    let temp = if opts.keep_intermediates {
-        "kept after the stack"
-    } else {
-        "deleted after the stack"
-    };
     pf.disk_lines.retain(|l| l.label != "Temporary files");
+    let temp = if streamed { 0 } else { est.temp_disk_bytes };
     pf.disk_lines.push(EstimateLine {
         label: "Aligned intermediates".into(),
-        value: Estimate::exact(est.temp_disk_bytes),
+        value: Estimate::exact(temp),
         confidence: Confidence::Exact,
-        source: format!("{} × {} in 32-bit float, {temp}", frames.len(), est.output),
+        source: if streamed {
+            "none: each band is prepared on the fly from the lights".into()
+        } else {
+            format!(
+                "{} × {} in 32-bit float, kept after the stack",
+                frames.len(),
+                est.output
+            )
+        },
     });
-    pf.disk_temp = Estimate::exact(est.temp_disk_bytes);
-    if let Some(free) = pf.budgets.disk
+    pf.disk_temp = Estimate::exact(temp);
+    if !streamed
+        && let Some(free) = pf.budgets.disk
         && est.temp_disk_bytes + pf.disk_output.high > free
     {
         pf.blockers.push(Blocker {
@@ -116,7 +176,21 @@ pub fn plan_prepared(
     if opts.normalize {
         steps.push("normalise");
     }
-    pf.strategy = format!("Prepare ({}), then {}", steps.join(" → "), pf.strategy);
+    // The stack's strategy continues the sentence: lower-case its first letter.
+    let rest = {
+        let mut c = pf.strategy.chars();
+        c.next()
+            .map(|f| f.to_lowercase().chain(c).collect::<String>())
+            .unwrap_or_default()
+    };
+    pf.strategy = if streamed {
+        format!(
+            "Measure registration and backgrounds, then {rest} with each band prepared on the fly ({})",
+            steps.join(" → ")
+        )
+    } else {
+        format!("Prepare ({}), then {rest}", steps.join(" → "))
+    };
     pf.warnings
         .retain(|w| !w.contains("No demosaicing or registration"));
     pf.assumptions.push(
@@ -126,8 +200,9 @@ pub fn plan_prepared(
     Ok(plan)
 }
 
-/// Prepares, stacks and exports. The intermediates go to `<output folder>/aligned-<stamp>` and
-/// are deleted afterwards (also on failure or cancellation) unless the options keep them.
+/// Prepares, stacks and exports. By default the stack prepares each band on the fly and nothing
+/// is written besides the result. With `keep_intermediates` the aligned frames go to
+/// `<output folder>/aligned-<stamp>` and stay there.
 #[allow(clippy::too_many_arguments)]
 pub fn run_prepared_stack(
     frames: &[FrameInfo],
@@ -135,7 +210,7 @@ pub fn run_prepared_stack(
     opts: &PrepareOptions,
     ram_budget: u64,
     vram_budget: Option<u64>,
-    replan: &dyn Fn(&[FrameInfo], &StackParams) -> Result<Plan>,
+    replan: &Replan,
     device: Option<&CudaDevice>,
     output: &Path,
     overwrite: bool,
@@ -167,7 +242,7 @@ pub fn run_prepared_stack(
             d.ledger().set_budget(vram_budget.unwrap_or(0));
             d.ledger().reset_peak();
         }
-        let prep = prepare::prepare(
+        let mut prep = prepare::prepare(
             frames,
             params.calibration.as_ref(),
             opts,
@@ -177,8 +252,29 @@ pub fn run_prepared_stack(
             cancel,
             progress,
         )?;
-        let sp = stack_params(params, Some(&prep));
-        let plan = replan(&prep.frames, &sp)?;
+        let streamed = !opts.keep_intermediates;
+        let sp = stack_params(params, Some(&prep), streamed);
+        // The source's device buffers are on the device ledger already: only its RAM is
+        // reserved for the plan.
+        let source = streamed
+            .then(|| {
+                StreamSource::new(
+                    &prep,
+                    frames,
+                    params.calibration.as_ref(),
+                    device.filter(|_| params.backend == BackendKind::Cuda),
+                )
+            })
+            .transpose()?;
+        let reserved = Reserved {
+            ram: if streamed {
+                stream::ram_bytes(frames, params.calibration.as_ref(), opts)?
+            } else {
+                0
+            },
+            vram: 0,
+        };
+        let plan = replan(&prep.frames, &sp, reserved)?;
         if !plan.preflight.viable() {
             return Err(PhotonError::NoViablePlan(
                 plan.preflight
@@ -194,7 +290,20 @@ pub fn run_prepared_stack(
             p.stage = Some("Stacking".into());
             progress(&p);
         };
-        let out = compute_stack(&prep.frames, &sp, &plan, device, cancel, ram, &mut staged)?;
+        let out = compute_stack_with(
+            &prep.frames,
+            &sp,
+            &plan,
+            device,
+            source
+                .as_ref()
+                .map(|s| s as &dyn photon_stacking::BandSource),
+            cancel,
+            ram,
+            &mut staged,
+        )?;
+        prep.streamed = source.as_ref().map(|s| s.report());
+        drop(source);
         let weights: Vec<f32> = prep
             .reports
             .iter()
@@ -206,8 +315,13 @@ pub fn run_prepared_stack(
             source_weights: Some(weights),
             preparation: serde_json::to_value(&prep).ok(),
             history: vec![format!(
-                "Prepared {} lights ({excluded} excluded): reference {}, {} demosaicing, {:?} registration, {} interpolation, normalisation {}",
+                "Prepared {} lights ({excluded} excluded{}): reference {}, {} demosaicing, {:?} registration, {} interpolation, normalisation {}",
                 frames.len(),
+                if streamed {
+                    ", each band prepared on the fly"
+                } else {
+                    ", aligned intermediates kept"
+                },
                 prep.reference
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())

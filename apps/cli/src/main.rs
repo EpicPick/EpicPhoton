@@ -376,12 +376,12 @@ fn make_plan(
     let availability = photon_telemetry::Probe::new(0, dest_dir)
         .sample()
         .availability();
-    let replan = |f: &[FrameInfo], p: &StackParams| {
-        services::plan_stack(f, p, policy, availability, device, None)
+    let replan = |f: &[FrameInfo], p: &StackParams, r: photon_app::services::Reserved| {
+        services::plan_stack_reserved(f, p, policy, availability, device, None, r)
     };
     Ok(match prep {
         Some(o) => photon_app::pipeline::plan_prepared(frames, params, o, &replan)?,
-        None => replan(frames, params)?,
+        None => replan(frames, params, Default::default())?,
     })
 }
 
@@ -561,8 +561,8 @@ fn stack_cmd(a: &StackArgs, json: bool, cancel: &CancelToken) -> Result<ExitCode
             let availability = photon_telemetry::Probe::new(0, &dest)
                 .sample()
                 .availability();
-            let replan = |f: &[FrameInfo], p: &StackParams| {
-                services::plan_stack(f, p, policy, availability, device.as_ref(), None)
+            let replan = |f: &[FrameInfo], p: &StackParams, r: photon_app::services::Reserved| {
+                services::plan_stack_reserved(f, p, policy, availability, device.as_ref(), None, r)
             };
             let (out, report, prepared) = photon_app::pipeline::run_prepared_stack(
                 &frames,

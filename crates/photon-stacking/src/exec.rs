@@ -124,6 +124,15 @@ fn band_slice(img: &ImageF32, band: &Band, out: &mut Vec<f32>) {
     }
 }
 
+/// Produces the samples of a band for a run of frames, in place of reading them from the frame
+/// files: the streamed preparation (ADR-012) calibrates, demosaics, reprojects and normalises
+/// each band on the fly, so no aligned intermediate is written. Host-decoded plans only.
+pub trait BandSource: Sync {
+    /// Fills `out` (`count` frames × the band's pixels, frame-major) with frames
+    /// `first..first + count` of the plan; returns the bytes read from disk.
+    fn fill(&self, band: &Band, first: usize, count: usize, out: &mut [f32]) -> Result<u64>;
+}
+
 /// Runs `plan` on `backend`. Reading runs on a producer thread (parallel reads per chunk)
 /// feeding a bounded queue; the calling thread drives the backend. Cancellation is checked
 /// between units of work. Staging buffers are reserved on `ram_ledger`.
@@ -138,6 +147,38 @@ pub fn execute(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<StackOutput> {
+    execute_with_source(
+        plan,
+        frames,
+        params,
+        backend,
+        None,
+        ram_ledger,
+        vram_ledger,
+        cancel,
+        progress,
+    )
+}
+
+/// [`execute`] with the samples produced by `source` instead of read from the files of
+/// `frames` (which still give the geometry and the count).
+#[allow(clippy::too_many_arguments)]
+pub fn execute_with_source(
+    plan: &Plan,
+    frames: &[FrameInfo],
+    params: &StackParams,
+    backend: &mut dyn BandBackend,
+    source: Option<&dyn BandSource>,
+    ram_ledger: &Arc<Ledger>,
+    vram_ledger: Option<&Arc<Ledger>>,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<StackOutput> {
+    if source.is_some() && plan.input != InputMode::HostDecoded {
+        return Err(PhotonError::InvalidParameter(
+            "a band source needs a host-decoded plan".into(),
+        ));
+    }
     if frames.len() != plan.frames {
         return Err(PhotonError::InvalidParameter(
             "frame list differs from the plan".into(),
@@ -273,7 +314,17 @@ pub fn execute(
     let outcome = std::thread::scope(|scope| -> Result<()> {
         let producer_cancel = cancel.clone();
         let readers = &readers;
-        scope.spawn(move || produce(plan, frames, readers, free_rx, full_tx, &producer_cancel));
+        scope.spawn(move || {
+            produce(
+                plan,
+                frames,
+                source,
+                readers,
+                free_rx,
+                full_tx,
+                &producer_cancel,
+            )
+        });
         let mut consume = || -> Result<()> {
             loop {
                 let wait = Instant::now();
@@ -400,6 +451,7 @@ pub fn execute(
 fn produce(
     plan: &Plan,
     frames: &[FrameInfo],
+    source: Option<&dyn BandSource>,
     readers: &[Mutex<Option<ImageReader>>],
     free: Receiver<Staging>,
     full: Sender<Result<Item>>,
@@ -441,14 +493,17 @@ fn produce(
                     )));
                     return;
                 };
-                v[..count * n]
-                    .par_chunks_mut(n)
-                    .zip(chunk.par_iter().enumerate())
-                    .map(|(dst, (k, f))| {
-                        with_reader(f, readers.get(first + k), plan, |r| r.read_band(band, dst))
-                            .map(|_| n as u64 * f.band_bytes_per_sample())
-                    })
-                    .try_reduce(|| 0, |a, b| Ok(a + b))
+                match source {
+                    Some(s) => s.fill(band, first, count, &mut v[..count * n]),
+                    None => v[..count * n]
+                        .par_chunks_mut(n)
+                        .zip(chunk.par_iter().enumerate())
+                        .map(|(dst, (k, f))| {
+                            with_reader(f, readers.get(first + k), plan, |r| r.read_band(band, dst))
+                                .map(|_| n as u64 * f.band_bytes_per_sample())
+                        })
+                        .try_reduce(|| 0, |a, b| Ok(a + b)),
+                }
             };
             let msg = res.map(|bytes| Item {
                 band: bi,

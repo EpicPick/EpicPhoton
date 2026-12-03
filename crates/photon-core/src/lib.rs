@@ -17,7 +17,7 @@ pub mod units;
 pub use cancel::CancelToken;
 pub use error::{PhotonError, Result};
 pub use frame::{COLOR_MATRIX_KEYS, FrameId, FrameInfo, FrameKind, Pointing, SampleFormat};
-pub use geometry::{Band, ImageGeometry};
+pub use geometry::{Band, ImageGeometry, PlaneWindow, warp_source_rect};
 pub use image::{ImageF32, PixelStats};
 
 /// Engine version written into every artifact's provenance.

@@ -17,7 +17,7 @@
 //!
 //! Missing (NaN) samples are skipped; an output sample with no finite source is NaN.
 
-use photon_core::{ImageF32, ImageGeometry, PhotonError, Result};
+use photon_core::{Band, ImageF32, ImageGeometry, PhotonError, PlaneWindow, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -146,26 +146,113 @@ pub fn demosaic(img: &ImageF32, pattern: &CfaPattern, method: DemosaicMethod) ->
         )));
     }
     let mut out = ImageF32::new_nan(out_g)?;
-    let (w, h) = (g.width as usize, g.height as usize);
-    let src = img.plane(0);
+    let src = PlaneWindow::whole(img.plane(0), g.width, g.height)?;
     match method {
-        DemosaicMethod::Bilinear => bilinear(src, w, h, pattern, &mut out),
-        DemosaicMethod::SuperPixel => superpixel(src, w, pattern, &mut out)?,
+        DemosaicMethod::Bilinear => bilinear(&src, pattern, &mut out),
+        DemosaicMethod::SuperPixel => superpixel(&src, pattern, &mut out)?,
     }
     Ok(out)
 }
 
+/// The mosaic rectangle [`demosaic_window`] reads to compute the output rectangle `out` of a
+/// `width × height` mosaic (channel of `out` kept).
+pub fn demosaic_source_rect(
+    out: &Band,
+    width: u64,
+    height: u64,
+    pattern: &CfaPattern,
+    method: DemosaicMethod,
+) -> Band {
+    match method {
+        // The 5×5 neighbourhood at most, clamped to the frame.
+        DemosaicMethod::Bilinear => {
+            let x0 = out.x0.saturating_sub(2);
+            let y0 = out.y0.saturating_sub(2);
+            let x1 = (out.x0 + out.cols + 2).min(width);
+            let y1 = (out.y0 + out.rows + 2).min(height);
+            Band {
+                channel: out.channel,
+                x0,
+                y0,
+                cols: x1.saturating_sub(x0),
+                rows: y1.saturating_sub(y0),
+            }
+        }
+        DemosaicMethod::SuperPixel => {
+            let b = pattern.block() as u64;
+            Band {
+                channel: out.channel,
+                x0: out.x0 * b,
+                y0: out.y0 * b,
+                cols: out.cols * b,
+                rows: out.rows * b,
+            }
+        }
+    }
+}
+
+/// Channel `channel` (0 red, 1 green, 2 blue) of the rectangle `out` of the demosaiced image,
+/// row-major into `dst`: bit-identical to the same samples of [`demosaic`] of the whole mosaic.
+/// `src` is a window of the mosaic containing [`demosaic_source_rect`] of `out`.
+pub fn demosaic_window(
+    src: &PlaneWindow,
+    pattern: &CfaPattern,
+    method: DemosaicMethod,
+    channel: u8,
+    out: &Band,
+    dst: &mut [f32],
+) -> Result<()> {
+    let (w, h) = (src.width() as u64, src.height() as u64);
+    let og = output_geometry(ImageGeometry::new(w, h, 1)?, pattern, method)?;
+    let need = demosaic_source_rect(out, w, h, pattern, method);
+    let r = src.rect();
+    let covered = need.cols == 0
+        || need.rows == 0
+        || (need.x0 >= r.x0
+            && need.y0 >= r.y0
+            && need.x0 + need.cols <= r.x0 + r.cols
+            && need.y0 + need.rows <= r.y0 + r.rows);
+    if channel > 2
+        || out.x0 + out.cols > og.width
+        || out.y0 + out.rows > og.height
+        || out.pixels()? != dst.len() as u64
+        || !covered
+    {
+        return Err(PhotonError::InvalidParameter(format!(
+            "demosaicing window: channel {channel}, output {out:?} of {og}, source {r:?}, {} samples",
+            dst.len()
+        )));
+    }
+    if method == DemosaicMethod::SuperPixel {
+        check_superpixel(pattern)?;
+    }
+    let (x0, y0, cols) = (out.x0 as usize, out.y0 as usize, out.cols as usize);
+    dst.par_chunks_mut(cols.max(1))
+        .enumerate()
+        .for_each(|(row, d)| {
+            for (i, v) in d.iter_mut().enumerate() {
+                let (x, y) = (x0 + i, y0 + row);
+                *v = match method {
+                    DemosaicMethod::Bilinear => bilinear_at(src, pattern, x, y, channel),
+                    DemosaicMethod::SuperPixel => {
+                        superpixel_at(src, pattern, x, y)[channel as usize]
+                    }
+                };
+            }
+        });
+    Ok(())
+}
+
 /// Mean of the finite samples of colour `c` within `radius` of (`x`, `y`).
 fn neighbour_mean(
-    src: &[f32],
-    w: usize,
-    h: usize,
+    src: &PlaneWindow,
     p: &CfaPattern,
     x: usize,
     y: usize,
     c: u8,
     radius: usize,
 ) -> Option<f32> {
+    let (w, h) = (src.width(), src.height());
     let (mut sum, mut count) = (0.0f64, 0u32);
     let mut any_colour = false;
     for yy in y.saturating_sub(radius)..=(y + radius).min(h - 1) {
@@ -174,7 +261,7 @@ fn neighbour_mean(
                 continue;
             }
             any_colour = true;
-            let v = src[yy * w + xx];
+            let v = src.at(xx, yy);
             if v.is_finite() {
                 sum += f64::from(v);
                 count += 1;
@@ -188,8 +275,22 @@ fn neighbour_mean(
     }
 }
 
-fn bilinear(src: &[f32], w: usize, h: usize, p: &CfaPattern, out: &mut ImageF32) {
-    let plane = w * h;
+/// Bilinear value of colour `c` at the mosaic pixel (`x`, `y`).
+#[inline]
+fn bilinear_at(src: &PlaneWindow, p: &CfaPattern, x: usize, y: usize, c: u8) -> f32 {
+    if c == p.color(x, y) {
+        let v = src.at(x, y);
+        if v.is_finite() { v } else { f32::NAN }
+    } else {
+        neighbour_mean(src, p, x, y, c, 1)
+            .or_else(|| neighbour_mean(src, p, x, y, c, 2))
+            .unwrap_or(f32::NAN)
+    }
+}
+
+fn bilinear(src: &PlaneWindow, p: &CfaPattern, out: &mut ImageF32) {
+    let w = src.width();
+    let plane = w * src.height();
     let (r, rest) = out.data.split_at_mut(plane);
     let (gch, b) = rest.split_at_mut(plane);
     r.par_chunks_mut(w)
@@ -198,27 +299,18 @@ fn bilinear(src: &[f32], w: usize, h: usize, p: &CfaPattern, out: &mut ImageF32)
         .enumerate()
         .for_each(|(y, ((rr, gr), br))| {
             for x in 0..w {
-                let own = p.color(x, y);
                 let rows = [&mut *rr, &mut *gr, &mut *br];
                 for (c, row) in rows.into_iter().enumerate() {
-                    let c = c as u8;
-                    row[x] = if c == own {
-                        let v = src[y * w + x];
-                        if v.is_finite() { v } else { f32::NAN }
-                    } else {
-                        neighbour_mean(src, w, h, p, x, y, c, 1)
-                            .or_else(|| neighbour_mean(src, w, h, p, x, y, c, 2))
-                            .unwrap_or(f32::NAN)
-                    };
+                    row[x] = bilinear_at(src, p, x, y, c as u8);
                 }
             }
         });
 }
 
-fn superpixel(src: &[f32], w: usize, p: &CfaPattern, out: &mut ImageF32) -> Result<()> {
+/// Every tile-aligned block must contain each colour, otherwise the method is undefined for
+/// this pattern phase.
+fn check_superpixel(p: &CfaPattern) -> Result<()> {
     let bs = p.block();
-    // Every tile-aligned block must contain each colour, otherwise the method is undefined
-    // for this pattern phase.
     for by in (0..p.height).step_by(bs) {
         for bx in (0..p.width).step_by(bs) {
             let mut seen = [false; 3];
@@ -235,6 +327,37 @@ fn superpixel(src: &[f32], w: usize, p: &CfaPattern, out: &mut ImageF32) -> Resu
             }
         }
     }
+    Ok(())
+}
+
+/// R, G, B means of the finite samples of the block of output pixel (`ox`, `oy`).
+#[inline]
+fn superpixel_at(src: &PlaneWindow, p: &CfaPattern, ox: usize, oy: usize) -> [f32; 3] {
+    let bs = p.block();
+    let mut sum = [0.0f64; 3];
+    let mut count = [0u32; 3];
+    for y in oy * bs..oy * bs + bs {
+        for x in ox * bs..ox * bs + bs {
+            let v = src.at(x, y);
+            if v.is_finite() {
+                let c = p.color(x, y) as usize;
+                sum[c] += f64::from(v);
+                count[c] += 1;
+            }
+        }
+    }
+    let mean = |c: usize| {
+        if count[c] == 0 {
+            f32::NAN
+        } else {
+            (sum[c] / f64::from(count[c])) as f32
+        }
+    };
+    [mean(0), mean(1), mean(2)]
+}
+
+fn superpixel(src: &PlaneWindow, p: &CfaPattern, out: &mut ImageF32) -> Result<()> {
+    check_superpixel(p)?;
     let ow = out.geometry.width as usize;
     let oh = out.geometry.height as usize;
     let plane = ow * oh;
@@ -246,28 +369,10 @@ fn superpixel(src: &[f32], w: usize, p: &CfaPattern, out: &mut ImageF32) -> Resu
         .enumerate()
         .for_each(|(oy, ((rr, gr), br))| {
             for ox in 0..ow {
-                let mut sum = [0.0f64; 3];
-                let mut count = [0u32; 3];
-                for y in oy * bs..oy * bs + bs {
-                    for x in ox * bs..ox * bs + bs {
-                        let v = src[y * w + x];
-                        if v.is_finite() {
-                            let c = p.color(x, y) as usize;
-                            sum[c] += f64::from(v);
-                            count[c] += 1;
-                        }
-                    }
-                }
-                let mean = |c: usize| {
-                    if count[c] == 0 {
-                        f32::NAN
-                    } else {
-                        (sum[c] / f64::from(count[c])) as f32
-                    }
-                };
-                rr[ox] = mean(0);
-                gr[ox] = mean(1);
-                br[ox] = mean(2);
+                let [vr, vg, vb] = superpixel_at(src, p, ox, oy);
+                rr[ox] = vr;
+                gr[ox] = vg;
+                br[ox] = vb;
             }
         });
     Ok(())

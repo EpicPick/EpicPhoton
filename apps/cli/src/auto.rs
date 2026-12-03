@@ -51,7 +51,8 @@ pub struct AutoArgs {
     pub gpu_budget_gib: Option<f64>,
     #[arg(long)]
     pub ram_budget_gib: Option<f64>,
-    /// Keep converted RAW frames and aligned intermediates.
+    /// Keep converted RAW frames, and write and keep the aligned frames (otherwise the stack
+    /// prepares each band on the fly and writes no intermediate, ADR-012).
     #[arg(long)]
     pub keep_work: bool,
     #[arg(long)]

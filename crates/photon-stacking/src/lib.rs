@@ -26,7 +26,7 @@ mod plan;
 pub use backend::BackendTimings;
 pub use backend::{BandBackend, BandResult, CpuBackend, CudaBackend};
 pub use calibrate::{CalibrationSpec, MasterKind, MasterRef, master_ref};
-pub use exec::{Progress, RunStats, StackOutput, execute};
+pub use exec::{BandSource, Progress, RunStats, StackOutput, execute, execute_with_source};
 pub use export::{ExportExtra, ExportReport, export_stack, export_stack_with};
 pub use masters::{MasterReport, build_master};
 pub use plan::{

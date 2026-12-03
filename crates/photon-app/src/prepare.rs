@@ -20,6 +20,7 @@
 
 mod area;
 mod gpu;
+pub mod stream;
 
 use photon_core::{CancelToken, FrameId, FrameInfo, ImageF32, ImageGeometry, PhotonError, Result};
 use photon_io::FitsHeader;
@@ -60,7 +61,8 @@ pub struct PrepareOptions {
     pub weighting: Weighting,
     /// Frames with fewer detected stars are excluded when registering.
     pub min_stars: usize,
-    /// Keep the aligned intermediates after the stack (otherwise deleted).
+    /// Write the aligned frames as FITS intermediates and keep them after the stack. Otherwise
+    /// nothing is written: the stack prepares each band on the fly (ADR-012).
     pub keep_intermediates: bool,
 }
 
@@ -114,11 +116,31 @@ pub struct Preparation {
     /// Largest rectangle `(x, y, width, height)` that at least half of the included frames cover,
     /// 8 px inside the coverage edge: the automatic crop of a finished image ([`area::covered_rect`]).
     pub common_rect: Option<[u64; 4]>,
-    pub dir: PathBuf,
+    /// Folder of the aligned intermediates when they were written (`keep_intermediates`);
+    /// `None` when the stack prepares each band on the fly ([`stream`], ADR-012).
+    pub dir: Option<PathBuf>,
     pub options: PrepareOptions,
     pub elapsed_s: f64,
     /// Calibration, demosaicing and reprojection ran on the GPU.
     pub accelerated: bool,
+    /// Set when the stack prepared each band on the fly (no intermediates, ADR-012).
+    pub streamed: Option<StreamReport>,
+}
+
+/// How a streamed stack prepared its bands.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct StreamReport {
+    /// Reprojection on the GPU (sibling stream); calibration and demosaicing run on the CPU.
+    pub gpu_reprojection: bool,
+    /// Peak of the streamed source's RAM ledger (masters and working sets).
+    pub ram_peak: u64,
+    /// Thread-seconds (summed over frames prepared in parallel) reading source windows,
+    /// calibrating and demosaicing, reprojecting and normalising (GPU wait included), and
+    /// waiting for the GPU.
+    pub read_s: f64,
+    pub calibrate_demosaic_s: f64,
+    pub reproject_s: f64,
+    pub gpu_wait_s: f64,
 }
 
 /// Resource needs of a preparation, for the preflight.
@@ -452,19 +474,23 @@ pub fn prepare(
             included.len()
         )));
     }
-    // Disk check before writing anything.
-    std::fs::create_dir_all(dir).map_err(|e| PhotonError::io(dir, e))?;
-    let need = fits_bytes(est.output)? * included.len() as u64;
-    let free = crate::services::probe(dir).host.disk_free;
-    if let Some(free) = free
-        && need > free
-    {
-        return Err(PhotonError::InvalidParameter(format!(
-            "the aligned intermediates need {} but {} has {} free; free space or choose another volume",
-            photon_core::units::decimal(need),
-            dir.display(),
-            photon_core::units::decimal(free)
-        )));
+    // Streamed (ADR-012): pass 2 only measures the backgrounds, the stack rebuilds each band.
+    let write = o.keep_intermediates;
+    if write {
+        // Disk check before writing anything.
+        std::fs::create_dir_all(dir).map_err(|e| PhotonError::io(dir, e))?;
+        let need = fits_bytes(est.output)? * included.len() as u64;
+        let free = crate::services::probe(dir).host.disk_free;
+        if let Some(free) = free
+            && need > free
+        {
+            return Err(PhotonError::InvalidParameter(format!(
+                "the aligned intermediates need {} but {} has {} free; free space or choose another volume",
+                photon_core::units::decimal(need),
+                dir.display(),
+                photon_core::units::decimal(free)
+            )));
+        }
     }
     // Pass 2, reference first so its backgrounds are known.
     let cfa = cfa_of(frames)?;
@@ -480,22 +506,23 @@ pub fn prepare(
         cancel.check()?;
         let _work = ram.reserve(est.ram_bytes)?;
         let moved = i != r && o.register;
-        let mut img = match gpu.as_mut() {
+        // The light calibrated and demosaiced, before reprojection.
+        let native = match gpu.as_mut() {
             Some(g) => {
                 g.load(&frames[i])?;
-                g.output(moved.then_some(&transforms[i]), o.interpolation)?
+                g.output(None, o.interpolation)?
             }
-            None => {
-                let img = load(&frames[i], &masters, cfa.as_ref(), o.demosaic)?;
-                if moved {
-                    warp(&img, &transforms[i], w, h, o.interpolation)?
-                } else {
-                    img
-                }
-            }
+            None => load(&frames[i], &masters, cfa.as_ref(), o.demosaic)?,
+        };
+        // Backgrounds on the frame's own samples of the common sky (ADR-012): the common area
+        // mapped into the frame. No reprojection is needed to measure them.
+        let sky = if moved {
+            area::map(&common, &transforms[i])
+        } else {
+            common.clone()
         };
         let scale = reports[i].scale;
-        let bg = backgrounds(&img, &common);
+        let bg = backgrounds(&native, &sky);
         if i == r {
             ref_bg = bg.clone();
         }
@@ -507,36 +534,47 @@ pub fn prepare(
         } else {
             vec![0.0; bg.len()]
         };
-        if o.normalize {
-            let plane = img.data.len() / offsets.len();
-            img.data
-                .par_chunks_mut(plane)
-                .zip(&offsets)
-                .for_each(|(p, off)| {
-                    for v in p.iter_mut() {
-                        *v = (f64::from(*v) * scale + off) as f32;
-                    }
-                });
+        if write {
+            let mut img = match (moved, gpu.as_mut()) {
+                (true, Some(g)) => g.output(Some(&transforms[i]), o.interpolation)?,
+                (true, None) => warp(&native, &transforms[i], w, h, o.interpolation)?,
+                (false, _) => native,
+            };
+            if o.normalize {
+                let plane = img.data.len() / offsets.len();
+                img.data
+                    .par_chunks_mut(plane)
+                    .zip(&offsets)
+                    .for_each(|(p, off)| {
+                        for v in p.iter_mut() {
+                            *v = (f64::from(*v) * scale + off) as f32;
+                        }
+                    });
+            }
+            let path = dir.join(format!(
+                "{:05}_{}.fits",
+                i,
+                frames[i]
+                    .path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ));
+            write_fits_f32(
+                &path,
+                img.geometry,
+                &img.data,
+                &card_set(&frames[i], &frames[r], &reports[i], scale, &offsets),
+            )?;
+            reports[i].output = Some(path);
         }
-        let path = dir.join(format!(
-            "{:05}_{}.fits",
-            i,
-            frames[i]
-                .path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        ));
-        write_fits_f32(
-            &path,
-            img.geometry,
-            &img.data,
-            &card_set(&frames[i], &frames[r], &reports[i], scale, &offsets),
-        )?;
         reports[i].offsets = offsets;
-        reports[i].output = Some(path);
         progress(&progress_of(
-            "Writing aligned frames",
+            if write {
+                "Writing aligned frames"
+            } else {
+                "Measuring backgrounds"
+            },
             (n + k + 1) as u64,
             total,
             t0,
@@ -568,11 +606,15 @@ pub fn prepare(
     }
     let mut out_frames = Vec::with_capacity(included.len());
     for (k, &i) in included.iter().enumerate() {
-        let path = reports[i]
-            .output
-            .clone()
-            .ok_or_else(|| PhotonError::InvalidParameter("missing intermediate".into()))?;
-        out_frames.push(FitsHeader::read(&path)?.frame_info(FrameId(k as u64)));
+        out_frames.push(if write {
+            let path = reports[i]
+                .output
+                .clone()
+                .ok_or_else(|| PhotonError::InvalidParameter("missing intermediate".into()))?;
+            FitsHeader::read(&path)?.frame_info(FrameId(k as u64))
+        } else {
+            stream::frame_info(&frames[i], est.output, FrameId(k as u64))
+        });
     }
     Ok(Preparation {
         weights: included.iter().map(|&i| reports[i].weight).collect(),
@@ -590,10 +632,11 @@ pub fn prepare(
             area::covered_rect(&polys, w, h, included.len().div_ceil(2), 4, 8)
                 .or_else(|| area::inner_rect(&common, w, h, 8))
         },
-        dir: dir.to_owned(),
+        dir: write.then(|| dir.to_owned()),
         options: o.clone(),
         elapsed_s: t0.elapsed().as_secs_f64(),
         accelerated,
+        streamed: None,
     })
 }
 

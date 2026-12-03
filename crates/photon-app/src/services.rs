@@ -215,13 +215,42 @@ pub fn plan_stack(
     device: Option<&CudaDevice>,
     context_bytes: Option<u64>,
 ) -> Result<Plan> {
-    let attributed_vram = device.map(|d| d.ledger().snapshot().in_use).unwrap_or(0);
+    plan_stack_reserved(
+        frames,
+        params,
+        policy,
+        availability,
+        device,
+        context_bytes,
+        Reserved::default(),
+    )
+}
+
+/// Bytes another part of the same job holds beside the stack's own buffers (the streamed
+/// preparation, ADR-012): they come off the stack's budgets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reserved {
+    pub ram: u64,
+    pub vram: u64,
+}
+
+/// [`plan_stack`] with `reserved` bytes taken off the budgets.
+pub fn plan_stack_reserved(
+    frames: &[FrameInfo],
+    params: &StackParams,
+    policy: BudgetPolicy,
+    availability: Availability,
+    device: Option<&CudaDevice>,
+    context_bytes: Option<u64>,
+    reserved: Reserved,
+) -> Result<Plan> {
+    let attributed_vram = device.map(|d| d.ledger().snapshot().in_use).unwrap_or(0) + reserved.vram;
     let inputs = PlanInputs {
         availability,
         policy,
         context_overhead: None,
         attributed_vram,
-        attributed_ram: 0,
+        attributed_ram: reserved.ram,
     };
     let mut plan = photon_stacking::plan(frames, params, &inputs)?;
     if params.backend == BackendKind::Cuda {
@@ -290,6 +319,24 @@ pub fn compute_stack(
     ram_ledger: &Arc<Ledger>,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<StackOutput> {
+    compute_stack_with(
+        frames, params, plan, device, None, cancel, ram_ledger, progress,
+    )
+}
+
+/// [`compute_stack`] with the samples produced by `source` (streamed preparation). The device
+/// ledger's budget is the plan's plus what is already reserved on it (the source's buffers).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_stack_with(
+    frames: &[FrameInfo],
+    params: &StackParams,
+    plan: &Plan,
+    device: Option<&CudaDevice>,
+    source: Option<&dyn photon_stacking::BandSource>,
+    cancel: &CancelToken,
+    ram_ledger: &Arc<Ledger>,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<StackOutput> {
     ram_ledger.set_budget(plan.ram_ledger_budget);
     ram_ledger.reset_peak();
     match params.backend {
@@ -299,14 +346,20 @@ pub fn compute_stack(
                     "CUDA device not available; choose the CPU backend explicitly".into(),
                 )
             })?;
-            dev.ledger().set_budget(plan.vram_ledger_budget);
+            let held = if source.is_some() {
+                dev.ledger().snapshot().in_use
+            } else {
+                0
+            };
+            dev.ledger().set_budget(plan.vram_ledger_budget + held);
             dev.ledger().reset_peak();
             let mut be = CudaBackend::new(dev);
-            photon_stacking::execute(
+            photon_stacking::execute_with_source(
                 plan,
                 frames,
                 params,
                 &mut be,
+                source,
                 ram_ledger,
                 Some(dev.ledger()),
                 cancel,
@@ -315,8 +368,8 @@ pub fn compute_stack(
         }
         BackendKind::Cpu => {
             let mut be = CpuBackend::default();
-            photon_stacking::execute(
-                plan, frames, params, &mut be, ram_ledger, None, cancel, progress,
+            photon_stacking::execute_with_source(
+                plan, frames, params, &mut be, source, ram_ledger, None, cancel, progress,
             )
         }
     }

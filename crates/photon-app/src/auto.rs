@@ -571,9 +571,9 @@ pub fn run_auto(
     };
     let mut params = StackParams::new(algorithm, o.backend);
     params.calibration = (!spec.is_empty()).then(|| spec.clone());
-    let replan = |f: &[FrameInfo], p: &StackParams| -> Result<Plan> {
+    let replan = |f: &[FrameInfo], p: &StackParams, r: services::Reserved| -> Result<Plan> {
         let availability = services::probe(&output).availability();
-        services::plan_stack(f, p, o.policy, availability, device, None)
+        services::plan_stack_reserved(f, p, o.policy, availability, device, None, r)
     };
     let mut prep = PrepareOptions {
         keep_intermediates: o.keep_work,

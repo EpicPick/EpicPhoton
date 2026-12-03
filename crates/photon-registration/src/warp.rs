@@ -14,7 +14,7 @@
 //! keep their surface brightness, which is what stacking averages.
 
 use crate::transform::Affine;
-use photon_core::{ImageF32, ImageGeometry, PhotonError, Result};
+use photon_core::{Band, ImageF32, ImageGeometry, PhotonError, PlaneWindow, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -46,16 +46,17 @@ fn lanczos3(x: f64) -> f64 {
 }
 
 #[inline]
-fn bilinear(src: &[f32], w: usize, h: usize, sx: f64, sy: f64) -> (f32, f32, f32) {
+fn bilinear(src: &PlaneWindow, sx: f64, sy: f64) -> (f32, f32, f32) {
+    let (w, h) = (src.width(), src.height());
     // Returns (value, min, max) of the 2×2 support.
     let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
     let (fx, fy) = (sx - x0 as f64, sy - y0 as f64);
     let s = [
-        src[y0 * w + x0],
-        src[y0 * w + x1],
-        src[y1 * w + x0],
-        src[y1 * w + x1],
+        src.at(x0, y0),
+        src.at(x1, y0),
+        src.at(x0, y1),
+        src.at(x1, y1),
     ];
     if s.iter().any(|v| !v.is_finite()) {
         return (f32::NAN, f32::NAN, f32::NAN);
@@ -70,11 +71,12 @@ fn bilinear(src: &[f32], w: usize, h: usize, sx: f64, sy: f64) -> (f32, f32, f32
     (v as f32, lo, hi)
 }
 
-fn sample(src: &[f32], w: usize, h: usize, sx: f64, sy: f64, interp: Interpolation) -> f32 {
+fn sample(src: &PlaneWindow, sx: f64, sy: f64, interp: Interpolation) -> f32 {
+    let (w, h) = (src.width(), src.height());
     if !(sx >= 0.0 && sy >= 0.0 && sx <= (w - 1) as f64 && sy <= (h - 1) as f64) {
         return f32::NAN;
     }
-    let (b, lo, hi) = bilinear(src, w, h, sx, sy);
+    let (b, lo, hi) = bilinear(src, sx, sy);
     if interp == Interpolation::Bilinear {
         return b;
     }
@@ -91,9 +93,9 @@ fn sample(src: &[f32], w: usize, h: usize, sx: f64, sy: f64, interp: Interpolati
     }
     let (mut acc, mut wsum) = (0.0f64, 0.0f64);
     for (j, wyj) in wy.iter().enumerate() {
-        let row = (iy - 2 + j as i64) as usize * w;
+        let yy = (iy - 2 + j as i64) as usize;
         for (i, wxi) in wx.iter().enumerate() {
-            let v = src[row + (ix - 2 + i as i64) as usize];
+            let v = src.at((ix - 2 + i as i64) as usize, yy);
             if !v.is_finite() {
                 return b;
             }
@@ -122,22 +124,76 @@ pub fn warp(
         ));
     }
     let g = img.geometry;
-    let (w, h) = (g.width as usize, g.height as usize);
     let mut out = ImageF32::new_nan(ImageGeometry::new(width, height, g.channels)?)?;
     let ow = width as usize;
     for c in 0..g.channels {
-        let src = img.plane(c);
+        let src = PlaneWindow::whole(img.plane(c), g.width, g.height)?;
         out.plane_mut(c)
             .par_chunks_mut(ow)
             .enumerate()
             .for_each(|(y, row)| {
                 for (x, o) in row.iter_mut().enumerate() {
                     let (sx, sy) = t.apply(x as f64, y as f64);
-                    *o = sample(src, w, h, sx, sy, interp);
+                    *o = sample(&src, sx, sy, interp);
                 }
             });
     }
     Ok(out)
+}
+
+/// The source rectangle (in a `width × height` plane) that [`warp_window`] reads for the output
+/// rectangle `out` through `t`, or `None` when the output is entirely missing
+/// ([`photon_core::warp_source_rect`]).
+pub fn warp_source_rect(t: &Affine, out: &Band, width: u64, height: u64) -> Option<Band> {
+    photon_core::warp_source_rect([t.a, t.b, t.c, t.d, t.tx, t.ty], out, width, height)
+}
+
+/// The output rectangle `out` of the reprojection of one plane through `t`, row-major into
+/// `dst`: bit-identical to the same samples of [`warp`] of the whole plane. `src` is a window of
+/// the source plane containing [`warp_source_rect`] of `out` (or any window when that is
+/// `None`: every sample is then missing).
+pub fn warp_window(
+    src: &PlaneWindow,
+    t: &Affine,
+    out: &Band,
+    interp: Interpolation,
+    dst: &mut [f32],
+) -> Result<()> {
+    if !t.is_finite() {
+        return Err(PhotonError::InvalidParameter(
+            "registration transform is not finite".into(),
+        ));
+    }
+    if out.pixels()? != dst.len() as u64 {
+        return Err(PhotonError::InvalidParameter(format!(
+            "warp window {out:?} does not match {} samples",
+            dst.len()
+        )));
+    }
+    let Some(need) = warp_source_rect(t, out, src.width() as u64, src.height() as u64) else {
+        dst.fill(f32::NAN);
+        return Ok(());
+    };
+    let r = src.rect();
+    if need.x0 < r.x0
+        || need.y0 < r.y0
+        || need.x0 + need.cols > r.x0 + r.cols
+        || need.y0 + need.rows > r.y0 + r.rows
+    {
+        return Err(PhotonError::InvalidParameter(format!(
+            "warp window: source {r:?} does not contain the needed {need:?}"
+        )));
+    }
+    let (x0, y0, cols) = (out.x0 as usize, out.y0 as usize, out.cols as usize);
+    dst.par_chunks_mut(cols.max(1))
+        .enumerate()
+        .for_each(|(row, d)| {
+            for (i, o) in d.iter_mut().enumerate() {
+                let (sx, sy) = t.apply((x0 + i) as f64, (y0 + row) as f64);
+                *o = sample(src, sx, sy, interp);
+            }
+        });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -192,5 +248,108 @@ mod tests {
         .unwrap();
         assert!(out.data[10 * 20 + 10].is_nan() && out.data[10 * 20 + 9].is_nan());
         assert!(out.data[10 * 20 + 11].is_finite());
+    }
+
+    fn cut(plane: &[f32], w: u64, r: &Band) -> Vec<f32> {
+        let mut v = Vec::new();
+        for y in r.y0..r.y0 + r.rows {
+            let s = (y * w + r.x0) as usize;
+            v.extend_from_slice(&plane[s..s + r.cols as usize]);
+        }
+        v
+    }
+
+    #[test]
+    fn a_window_is_bit_identical_to_the_whole_plane() {
+        let (w, h) = (64u64, 48u64);
+        let mut img = ramp(w, h);
+        for (i, v) in img.data.iter_mut().enumerate() {
+            *v = ((i * 7919) % 211) as f32 * 0.37 + if i % 97 == 0 { f32::NAN } else { 0.0 };
+        }
+        // Dither, 30° field rotation and a meridian flip, partly outside the frame.
+        let (s, c) = (30f64.to_radians().sin(), 30f64.to_radians().cos());
+        let transforms = [
+            Affine {
+                tx: 3.37,
+                ty: -2.11,
+                ..Affine::IDENTITY
+            },
+            Affine {
+                a: c,
+                b: -s,
+                c: s,
+                d: c,
+                tx: 12.4,
+                ty: -9.8,
+            },
+            Affine {
+                a: -1.0,
+                b: 0.0,
+                c: 0.0,
+                d: -1.0,
+                tx: 63.25,
+                ty: 47.5,
+            },
+        ];
+        let rects = [
+            (0, 0, w, h),
+            (0, 0, w, 7),
+            (0, 20, w, 9),
+            (10, 40, 30, 8),
+            (60, 0, 4, h),
+        ];
+        for t in transforms {
+            for interp in [Interpolation::Bilinear, Interpolation::Lanczos3] {
+                let full = warp(&img, &t, w, h, interp).unwrap();
+                for (x0, y0, cols, rows) in rects {
+                    let out = Band {
+                        channel: 0,
+                        x0,
+                        y0,
+                        cols,
+                        rows,
+                    };
+                    let need = warp_source_rect(&t, &out, w, h).unwrap_or(out);
+                    let data = cut(&img.data, w, &need);
+                    let win = PlaneWindow::new(&data, need, w, h).unwrap();
+                    let mut dst = vec![0f32; out.pixels_usize().unwrap()];
+                    warp_window(&win, &t, &out, interp, &mut dst).unwrap();
+                    let want = cut(&full.data, w, &out);
+                    assert!(
+                        dst.iter()
+                            .zip(&want)
+                            .all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())),
+                        "{t:?} {interp:?} {out:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_missing_needed_samples_is_refused() {
+        let img = ramp(40, 30);
+        let t = Affine {
+            tx: 5.0,
+            ..Affine::IDENTITY
+        };
+        let out = Band {
+            channel: 0,
+            x0: 0,
+            y0: 10,
+            cols: 40,
+            rows: 5,
+        };
+        let short = Band {
+            channel: 0,
+            x0: 0,
+            y0: 10,
+            cols: 40,
+            rows: 5,
+        };
+        let data = cut(&img.data, 40, &short);
+        let win = PlaneWindow::new(&data, short, 40, 30).unwrap();
+        let mut dst = vec![0f32; 200];
+        assert!(warp_window(&win, &t, &out, Interpolation::Lanczos3, &mut dst).is_err());
     }
 }

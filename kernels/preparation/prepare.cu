@@ -83,15 +83,19 @@ __device__ double ep_lanczos3(double x)
     return __ddiv_rn(__dmul_rn(__dmul_rn(3.0, sin(px)), sin(__ddiv_rn(px, 3.0))), __dmul_rn(px, px));
 }
 
+// Sample of the w × h frame at the global pixel (x, y), read from the window of sw columns
+// starting at (sx0, sy0) that `src` holds (the whole frame when the window is the frame).
+#define EP_AT(x, y) src[(uint64_t)((y) - sy0) * sw + ((x) - sx0)]
+
 // Bilinear sample at (sx, sy) inside the frame; v, lo, hi as the CPU's `bilinear`.
-__device__ void ep_bilinear(const float* src, uint32_t w, uint32_t h, double sx, double sy,
-                            float* v, float* lo, float* hi)
+__device__ void ep_bilinear(const float* src, uint32_t w, uint32_t h, uint32_t sx0, uint32_t sy0,
+                            uint32_t sw, double sx, double sy, float* v, float* lo, float* hi)
 {
     const uint32_t x0 = (uint32_t)floor(sx), y0 = (uint32_t)floor(sy);
     const uint32_t x1 = x0 + 1 < w - 1 ? x0 + 1 : w - 1, y1 = y0 + 1 < h - 1 ? y0 + 1 : h - 1;
     const double fx = __dsub_rn(sx, (double)x0), fy = __dsub_rn(sy, (double)y0);
-    const float s0 = src[(uint64_t)y0 * w + x0], s1 = src[(uint64_t)y0 * w + x1];
-    const float s2 = src[(uint64_t)y1 * w + x0], s3 = src[(uint64_t)y1 * w + x1];
+    const float s0 = EP_AT(x0, y0), s1 = EP_AT(x1, y0);
+    const float s2 = EP_AT(x0, y1), s3 = EP_AT(x1, y1);
     if (!isfinite(s0) || !isfinite(s1) || !isfinite(s2) || !isfinite(s3)) {
         *v = EP_NAN; *lo = EP_NAN; *hi = EP_NAN;
         return;
@@ -104,11 +108,15 @@ __device__ void ep_bilinear(const float* src, uint32_t w, uint32_t h, double sx,
     *hi = fmaxf(fmaxf(s0, s1), fmaxf(s2, s3));
 }
 
-// Reprojection of `planes` planes: output (x, y) of each ow × oh plane samples the matching
-// w × h source plane at (a·x + b·y + tx, c·x + d·y + ty). NaN outside the frame. lanczos = 1:
-// clamped Lanczos-3 with bilinear near the border or when the 6×6 support has a missing sample.
-__global__ void ep_warp(const float* __restrict__ srcs, uint32_t w, uint32_t h,
-                        float* __restrict__ out, uint32_t ow, uint32_t oh, uint32_t planes,
+// Reprojection of `planes` planes: output pixel (ox0 + i, oy0 + j) of each ow × oh output window
+// samples the w × h source frame at (a·x + b·y + tx, c·x + d·y + ty), global coordinates. NaN
+// outside the frame. Each source plane holds the sw × sh window at (sx0, sy0) of the frame (the
+// whole frame when the window is the frame), which must contain every sample read (the host
+// computes it: `warp_source_rect`). lanczos = 1: clamped Lanczos-3 with bilinear near the border
+// or when the 6×6 support has a missing sample.
+__global__ void ep_warp(const float* __restrict__ srcs, uint32_t w, uint32_t h, uint32_t sx0,
+                        uint32_t sy0, uint32_t sw, uint32_t sh, float* __restrict__ out,
+                        uint32_t ox0, uint32_t oy0, uint32_t ow, uint32_t oh, uint32_t planes,
                         double a, double b, double c, double d, double tx, double ty,
                         uint32_t lanczos)
 {
@@ -117,8 +125,9 @@ __global__ void ep_warp(const float* __restrict__ srcs, uint32_t w, uint32_t h,
     const uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
     for (uint64_t k = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; k < n; k += stride) {
         const uint64_t i = k % n_out;
-        const float* src = srcs + (k / n_out) * ((uint64_t)w * h);
-        const double x = (double)(i % ow), y = (double)(i / ow);
+        const float* src = srcs + (k / n_out) * ((uint64_t)sw * sh);
+        const double x = (double)(ox0 + (uint32_t)(i % ow));
+        const double y = (double)(oy0 + (uint32_t)(i / ow));
         const double sx = __dadd_rn(__dadd_rn(__dmul_rn(a, x), __dmul_rn(b, y)), tx);
         const double sy = __dadd_rn(__dadd_rn(__dmul_rn(c, x), __dmul_rn(d, y)), ty);
         if (!(sx >= 0.0 && sy >= 0.0 && sx <= (double)(w - 1) && sy <= (double)(h - 1))) {
@@ -126,24 +135,24 @@ __global__ void ep_warp(const float* __restrict__ srcs, uint32_t w, uint32_t h,
             continue;
         }
         float bv, lo, hi;
-        ep_bilinear(src, w, h, sx, sy, &bv, &lo, &hi);
+        ep_bilinear(src, w, h, sx0, sy0, sw, sx, sy, &bv, &lo, &hi);
         if (!lanczos) { out[k] = bv; continue; }
         const int64_t ix = (int64_t)floor(sx), iy = (int64_t)floor(sy);
         if (ix < 2 || iy < 2 || ix + 3 >= (int64_t)w || iy + 3 >= (int64_t)h) { out[k] = bv; continue; }
         const double fx = __dsub_rn(sx, (double)ix), fy = __dsub_rn(sy, (double)iy);
         double wx[6], wy[6];
-        for (int k = 0; k < 6; ++k) {
-            wx[k] = ep_lanczos3(__dsub_rn(fx, (double)k - 2.0));
-            wy[k] = ep_lanczos3(__dsub_rn(fy, (double)k - 2.0));
+        for (int q = 0; q < 6; ++q) {
+            wx[q] = ep_lanczos3(__dsub_rn(fx, (double)q - 2.0));
+            wy[q] = ep_lanczos3(__dsub_rn(fy, (double)q - 2.0));
         }
         double acc = 0.0, wsum = 0.0;
         int missing = 0;
         for (int j = 0; j < 6 && !missing; ++j) {
-            const uint64_t row = (uint64_t)(iy - 2 + j) * w;
-            for (int k = 0; k < 6; ++k) {
-                const float v = src[row + (uint64_t)(ix - 2 + k)];
+            const int64_t yy = iy - 2 + j;
+            for (int q = 0; q < 6; ++q) {
+                const float v = EP_AT(ix - 2 + q, yy);
                 if (!isfinite(v)) { missing = 1; break; }
-                const double wgt = __dmul_rn(wx[k], wy[j]);
+                const double wgt = __dmul_rn(wx[q], wy[j]);
                 acc = __dadd_rn(acc, __dmul_rn(wgt, (double)v));
                 wsum = __dadd_rn(wsum, wgt);
             }

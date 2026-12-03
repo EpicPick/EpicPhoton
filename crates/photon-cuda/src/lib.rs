@@ -51,6 +51,7 @@ pub struct DeviceInfo {
     pub ptx_source: &'static str,
 }
 
+#[derive(Clone)]
 struct Kernels {
     mean_accumulate: CudaFunction,
     mean_finalize: CudaFunction,
@@ -179,6 +180,19 @@ impl CudaDevice {
             kernels,
             ledger: Ledger::new("VRAM", vram_budget),
             info,
+        })
+    }
+
+    /// A handle on the same context, kernels and ledger with its own stream, for a second
+    /// thread of the same job (streamed preparation feeding the stacker, ADR-012): its work
+    /// overlaps the first stream's and its allocations count on the same budget.
+    pub fn sibling(&self) -> Result<CudaDevice> {
+        Ok(CudaDevice {
+            ctx: Arc::clone(&self.ctx),
+            stream: self.ctx.new_stream().map_err(cuda_err)?,
+            kernels: self.kernels.clone(),
+            ledger: Arc::clone(&self.ledger),
+            info: self.info.clone(),
         })
     }
 

@@ -128,6 +128,134 @@ impl Band {
     }
 }
 
+/// The samples of a rectangle `rect` (channel ignored) of one `width × height` plane, row-major:
+/// lets a computation read a window of a plane with the plane's own (global) coordinates, so a
+/// window gives bit-identical results to the whole plane (streamed preparation, ADR-012).
+#[derive(Clone, Copy, Debug)]
+pub struct PlaneWindow<'a> {
+    data: &'a [f32],
+    rect: Band,
+    width: u64,
+    height: u64,
+}
+
+impl<'a> PlaneWindow<'a> {
+    /// Checks that `rect` lies inside the plane and that `data` holds exactly its samples.
+    pub fn new(data: &'a [f32], rect: Band, width: u64, height: u64) -> Result<Self> {
+        let inside = rect.x0.checked_add(rect.cols).is_some_and(|e| e <= width)
+            && rect.y0.checked_add(rect.rows).is_some_and(|e| e <= height);
+        if !inside || rect.pixels()? != data.len() as u64 {
+            return Err(PhotonError::InvalidParameter(format!(
+                "window {}×{} at ({}, {}) with {} samples does not fit a {width}×{height} plane",
+                rect.cols,
+                rect.rows,
+                rect.x0,
+                rect.y0,
+                data.len()
+            )));
+        }
+        Ok(PlaneWindow {
+            data,
+            rect,
+            width,
+            height,
+        })
+    }
+
+    /// The whole `width × height` plane.
+    pub fn whole(data: &'a [f32], width: u64, height: u64) -> Result<Self> {
+        Self::new(
+            data,
+            Band {
+                channel: 0,
+                y0: 0,
+                rows: height,
+                x0: 0,
+                cols: width,
+            },
+            width,
+            height,
+        )
+    }
+
+    pub fn rect(&self) -> Band {
+        self.rect
+    }
+    pub fn width(&self) -> usize {
+        self.width as usize
+    }
+    pub fn height(&self) -> usize {
+        self.height as usize
+    }
+
+    /// True when the global pixel (`x`, `y`) is inside the window.
+    #[inline]
+    pub fn contains(&self, x: usize, y: usize) -> bool {
+        let (x, y) = (x as u64, y as u64);
+        x >= self.rect.x0
+            && y >= self.rect.y0
+            && x < self.rect.x0 + self.rect.cols
+            && y < self.rect.y0 + self.rect.rows
+    }
+
+    /// Sample at the global pixel (`x`, `y`); panics outside the window (a planning bug).
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> f32 {
+        debug_assert!(self.contains(x, y), "({x}, {y}) outside {:?}", self.rect);
+        self.data
+            [(y - self.rect.y0 as usize) * self.rect.cols as usize + (x - self.rect.x0 as usize)]
+    }
+}
+
+/// The source rectangle (of a `width × height` plane) that a reprojection reads for the output
+/// rectangle `out` through the affine map `t = [a, b, c, d, tx, ty]` (output → source:
+/// `(a·x + b·y + tx, c·x + d·y + ty)`), or `None` when no output pixel can fall inside the source.
+/// The image of `out` is bounded by its corners; the Lanczos-3 support adds 2 px before and 3
+/// after, and one more pixel each side absorbs the rounding of interior coordinates.
+pub fn warp_source_rect(t: [f64; 6], out: &Band, width: u64, height: u64) -> Option<Band> {
+    if out.rows == 0
+        || out.cols == 0
+        || width == 0
+        || height == 0
+        || t.iter().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let [a, b, c, d, tx, ty] = t;
+    let apply = |x: f64, y: f64| (a * x + b * y + tx, c * x + d * y + ty);
+    let (x0, y0) = (out.x0 as f64, out.y0 as f64);
+    let (x1, y1) = (
+        (out.x0 + out.cols - 1) as f64,
+        (out.y0 + out.rows - 1) as f64,
+    );
+    let corners = [apply(x0, y0), apply(x1, y0), apply(x0, y1), apply(x1, y1)];
+    let span = |v: [f64; 4], n: u64| -> Option<(u64, u64)> {
+        let lo = v.iter().copied().fold(f64::INFINITY, f64::min).floor() - 3.0;
+        let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max).floor() + 4.0;
+        let (lo, hi) = (lo.max(0.0), hi.min((n - 1) as f64));
+        (lo <= hi).then_some((lo as u64, hi as u64))
+    };
+    let (sx0, sx1) = span(corners.map(|p| p.0), width)?;
+    let (sy0, sy1) = span(corners.map(|p| p.1), height)?;
+    Some(Band {
+        channel: out.channel,
+        x0: sx0,
+        y0: sy0,
+        cols: sx1 - sx0 + 1,
+        rows: sy1 - sy0 + 1,
+    })
+}
+
+impl Band {
+    /// True when `inner` lies inside `self` (channels ignored).
+    pub fn contains_rect(&self, inner: &Band) -> bool {
+        inner.x0 >= self.x0
+            && inner.y0 >= self.y0
+            && inner.x0 + inner.cols <= self.x0 + self.cols
+            && inner.y0 + inner.rows <= self.y0 + self.rows
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

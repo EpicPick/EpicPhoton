@@ -19,4 +19,4 @@ pub mod warp;
 pub use matching::{MatchOptions, Registration, register};
 pub use stars::{DetectOptions, FrameMetrics, Star, analyze};
 pub use transform::{Affine, TransformKind};
-pub use warp::{Interpolation, warp};
+pub use warp::{Interpolation, warp, warp_source_rect, warp_window};

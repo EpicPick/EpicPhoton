@@ -107,11 +107,11 @@ Sont rejetés et comptés : pixels chauds (FWHM < 1 px), traînées (e > 0,8), �
 
 ### 3. Alignement ([ADR-008](docs/adr/ADR-008-preparation-registration-develop.md))
 
-Les triangles des étoiles les plus brillantes sont décrits par les rapports de leurs côtés, invariants par translation, rotation et échelle. Les correspondances votent dans un RANSAC déterministe pour une similitude (ou une affinité, ou un miroir pour les retournements au méridien), affinée par moindres carrés sur toutes les paires. Les images sont reprojetées sur le GPU en **Lanczos-3**, $L(x)=\mathrm{sinc}(x)\,\mathrm{sinc}(x/3)$ pour $|x|<3$, borné contre les rebonds. Les pixels hors d'une image valent NaN, et une carte de couverture est conservée. Sur 24 images synthétiques décalées de ±15 px et ±0,3°, le stack aligné garde une FWHM de 4,38 px (4,44 sur une seule image) et un SNR de 50,8 ; sans alignement, on obtiendrait une FWHM de 6,25 px et un SNR de 9,9.
+Les triangles des étoiles les plus brillantes sont décrits par les rapports de leurs côtés, invariants par translation, rotation et échelle. Les correspondances votent dans un RANSAC déterministe pour une similitude (ou une affinité, ou un miroir pour les retournements au méridien), affinée par moindres carrés sur toutes les paires. Les images sont reprojetées sur le GPU en **Lanczos-3**, $L(x)=\mathrm{sinc}(x)\,\mathrm{sinc}(x/3)$ pour $|x|<3$, borné contre les rebonds. Les pixels hors d'une image valent NaN, et une carte de couverture est conservée. **Rien n'est écrit entre la préparation et l'empilement** ([ADR-012](docs/adr/ADR-012-streamed-preparation.md)) : pour chaque bande, l'empileur lit seulement la fenêtre de chaque image source dont cette bande a besoin, puis la calibre, la dématrice, la reprojette et la normalise à la volée. Chaque étape travaille dans les coordonnées globales de l'image, donc le résultat est identique bit à bit à un empilement d'images alignées écrites sur le disque. Celles-ci ne sont écrites que sur demande (`--keep-aligned`). Sur 24 images synthétiques décalées de ±15 px et ±0,3°, le stack aligné garde une FWHM de 4,38 px (4,44 sur une seule image) et un SNR de 50,8 ; sans alignement, on obtiendrait une FWHM de 6,25 px et un SNR de 9,9.
 
 ### 4. Normalisation et poids
 
-Pour chaque image, une échelle photométrique tirée des étoiles appariées, $s_i = 1/\mathrm{médiane}(F_{i,k}/F_{\mathrm{ref},k})$ (transparence, temps de pose). Pour chaque canal, un décalage tel que la médiane exacte du ciel, sur la zone que **toutes** les images couvrent (intersection de polygones convexes), égale celle de la référence. Les poids sont égaux, ou $w_i = 1/(\sigma_i s_i)^2$ ramenés à un maximum de 1. Tout est écrit dans le manifeste.
+Pour chaque image, une échelle photométrique tirée des étoiles appariées, $s_i = 1/\mathrm{médiane}(F_{i,k}/F_{\mathrm{ref},k})$ (transparence, temps de pose). Pour chaque canal, un décalage tel que la médiane exacte du ciel, sur la zone que **toutes** les images couvrent (intersection de polygones convexes), mesurée sur les pixels propres de chaque image avant reprojection, égale celle de la référence. Les poids sont égaux, ou $w_i = 1/(\sigma_i s_i)^2$ ramenés à un maximum de 1. Tout est écrit dans le manifeste.
 
 ### 5. Empilement ([ADR-001 §6](docs/adr/ADR-001-epicphoton.md))
 
@@ -186,6 +186,17 @@ Machine : NVIDIA RTX 3090 24 Go (pilote 610.88), AMD Ryzen 9 3900X, 32 Go de RAM
 | M42 (CR2 Canon) | 134 × 30 s | 309 s | conversion RAW 31 s ; d'autres calculs tournaient en même temps, c'est donc un majorant |
 | M31 (FITS binnés) | 10 | 13 s | |
 
+**Disque d'un empilement préparé** (IC 1805, 420 FITS Seestar de 2117×3799, 6,49 Go ; `stack --register --algo sigma` ; espace libre du volume de sortie relevé toutes les 0,25 s ; une passe de chauffe, puis trois passes par mode, en alternance) :
+
+| | Images alignées sur disque (`--keep-aligned`) | Bandes préparées à la volée (par défaut, [ADR-012](docs/adr/ADR-012-streamed-preparation.md)) |
+|---|---:|---:|
+| Pic de disque (résultat compris) | 42,2 Go | **0,4 Go** |
+| Image empilée | — | identique bit à bit (0 échantillon différent sur 24,9 M, aux trois passes) |
+| RAM en plus pour la préparation | une image à la fois | 0,27 Go (pic mesuré du registre) |
+| Temps réel, médiane de 3 | 653 s | 488 s |
+
+La machine servait à d'autres calculs GPU pendant ces mesures (une passe en flux a pris 745 s) : les temps montrent « pas plus lent », pas une accélération mesurée. Par rapport à la version précédente (`auto`, mêmes réglages), le seul changement numérique vient du fond de ciel mesuré sur les pixels d'origine : décalages par image modifiés de 0,005 σ (médiane), empilement décalé uniformément de −0,08 à −0,10 σ, et 0,003 % des pixels de plus de 1 σ (décisions de rejet sigma à la limite) ; aucune différence visible en 1:1 sur les images développées.
+
 **Aperçu du Studio après une modification** (Orion, 3865 × 2561 RGB, déconvolution en cache), toujours identique bit à bit à un rendu sans cache :
 
 | Modification | Avant optimisation | Maintenant |
@@ -198,7 +209,7 @@ Machine : NVIDIA RTX 3090 24 Go (pilote 610.88), AMD Ryzen 9 3900X, 32 Go de RAM
 
 **Gaia** : l'index aveugle du pack intégré se construit en 13,1 s (pic de mémoire de travail : 560 Mo). Le pack lui-même a demandé environ 35 minutes de téléchargement depuis les services TAP publics, d'où le choix de l'intégrer au programme.
 
-**Tests** : 153 tests automatiques (GPU contre CPU, invariance hors mémoire, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
+**Tests** : 160 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
 
 ---
 

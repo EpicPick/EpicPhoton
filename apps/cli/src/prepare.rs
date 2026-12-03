@@ -59,7 +59,8 @@ pub struct PrepareArgs {
     /// Exclude frames with fewer stars from registration.
     #[arg(long, default_value_t = 12)]
     pub min_stars: usize,
-    /// Keep the aligned intermediates next to the output.
+    /// Write the aligned frames as FITS next to the output and keep them. Without it nothing is
+    /// written: the stack prepares each band on the fly (ADR-012).
     #[arg(long)]
     pub keep_aligned: bool,
 }

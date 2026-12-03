@@ -112,3 +112,89 @@ fn xtrans_bilinear_and_superpixel_cover_every_pixel() {
     assert_eq!((sp.geometry.width, sp.geometry.height), (6, 4));
     assert!(sp.plane(2).iter().all(|&x| x == 13.0));
 }
+
+/// Copies the samples of `r` out of a `w`-wide plane.
+fn cut(plane: &[f32], w: u64, r: &Band) -> Vec<f32> {
+    let mut v = Vec::new();
+    for y in r.y0..r.y0 + r.rows {
+        let s = (y * w + r.x0) as usize;
+        v.extend_from_slice(&plane[s..s + r.cols as usize]);
+    }
+    v
+}
+
+#[test]
+fn a_window_is_bit_identical_to_the_whole_mosaic() {
+    let bayer = CfaPattern::parse("GBRG").unwrap();
+    let xtrans = CfaPattern::parse("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG").unwrap();
+    let (w, h) = (37u64, 31u64);
+    for p in [bayer, xtrans] {
+        // Irregular values with missing samples, so every branch is exercised.
+        let img = mosaic(w, h, |x, y| {
+            if (x * 7 + y * 3) % 23 == 0 {
+                f32::NAN
+            } else {
+                ((x * 37 + y * 101) % 97) as f32 * 0.731 + 0.1
+            }
+        });
+        for method in [DemosaicMethod::Bilinear, DemosaicMethod::SuperPixel] {
+            let full = demosaic(&img, &p, method).unwrap();
+            let og = full.geometry;
+            let rects = [
+                (0, 0, og.width, og.height),
+                (0, 0, 5, 4),
+                (og.width - 4, og.height - 3, 4, 3),
+                (3, 2, og.width / 2, 3),
+                (og.width / 3, og.height / 2, 2, og.height / 2),
+            ];
+            for (x0, y0, cols, rows) in rects {
+                let out = Band {
+                    channel: 0,
+                    x0,
+                    y0,
+                    cols,
+                    rows,
+                };
+                let need = demosaic_source_rect(&out, w, h, &p, method);
+                let data = cut(img.plane(0), w, &need);
+                let win = PlaneWindow::new(&data, need, w, h).unwrap();
+                for c in 0..3u8 {
+                    let mut dst = vec![0f32; out.pixels_usize().unwrap()];
+                    demosaic_window(&win, &p, method, c, &out, &mut dst).unwrap();
+                    let want = cut(full.plane(u32::from(c)), og.width, &out);
+                    assert!(
+                        dst.iter()
+                            .zip(&want)
+                            .all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())),
+                        "{} {method:?} channel {c} window {out:?}",
+                        p.name()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_missing_needed_samples_is_refused() {
+    let p = CfaPattern::parse("RGGB").unwrap();
+    let img = mosaic(20, 20, |x, y| (x + y) as f32);
+    let out = Band {
+        channel: 0,
+        x0: 5,
+        y0: 5,
+        cols: 4,
+        rows: 4,
+    };
+    let short = Band {
+        channel: 0,
+        x0: 4,
+        y0: 4,
+        cols: 6,
+        rows: 6,
+    };
+    let data = cut(img.plane(0), 20, &short);
+    let win = PlaneWindow::new(&data, short, 20, 20).unwrap();
+    let mut dst = vec![0f32; 16];
+    assert!(demosaic_window(&win, &p, DemosaicMethod::Bilinear, 1, &out, &mut dst).is_err());
+}

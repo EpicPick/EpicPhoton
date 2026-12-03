@@ -2,7 +2,7 @@
 
 use crate::{CudaDevice, DeviceBuffer, check_capacity, cuda_err};
 use cudarc::driver::PushKernelArg;
-use photon_core::{PhotonError, Result};
+use photon_core::{Band, PhotonError, Result, warp_source_rect};
 
 /// A reference → frame affine transform `(a, b, c, d, tx, ty)`.
 pub type Transform = [f64; 6];
@@ -78,20 +78,94 @@ impl CudaDevice {
         t: Transform,
         lanczos: bool,
     ) -> Result<()> {
+        let whole = |cols: u32, rows: u32| Band {
+            channel: 0,
+            x0: 0,
+            y0: 0,
+            cols: u64::from(cols),
+            rows: u64::from(rows),
+        };
+        self.warp_window(
+            src,
+            &whole(w, h),
+            w,
+            h,
+            planes,
+            out,
+            &whole(ow, oh),
+            t,
+            lanczos,
+        )
+    }
+
+    /// Reprojects the output rectangle `out_rect` of `planes` planes. Each source plane in `src`
+    /// holds the window `src_rect` of a `w × h` frame (contiguous planes of `src_rect` size); `out`
+    /// receives `out_rect` of each plane. Bit-identical to the same samples of [`Self::warp`] of
+    /// the whole frame. `src_rect` must contain [`photon_core::warp_source_rect`] of `out_rect`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn warp_window(
+        &self,
+        src: &DeviceBuffer<f32>,
+        src_rect: &Band,
+        w: u32,
+        h: u32,
+        planes: u32,
+        out: &mut DeviceBuffer<f32>,
+        out_rect: &Band,
+        t: Transform,
+        lanczos: bool,
+    ) -> Result<()> {
         if w == 0 || h == 0 || planes == 0 || t.iter().any(|v| !v.is_finite()) {
             return Err(PhotonError::InvalidParameter(
                 "invalid warp geometry or transform".into(),
             ));
         }
-        check_capacity(src.len, u64::from(w) * u64::from(h) * u64::from(planes))?;
+        let frame = Band {
+            channel: 0,
+            x0: 0,
+            y0: 0,
+            cols: u64::from(w),
+            rows: u64::from(h),
+        };
+        let u32_of = |v: u64| {
+            u32::try_from(v).map_err(|_| PhotonError::Overflow {
+                what: "warp window coordinate",
+            })
+        };
+        let (ow, oh) = (u32_of(out_rect.cols)?, u32_of(out_rect.rows)?);
+        let (ox0, oy0) = (u32_of(out_rect.x0)?, u32_of(out_rect.y0)?);
+        u32_of(out_rect.x0 + out_rect.cols)?;
+        u32_of(out_rect.y0 + out_rect.rows)?;
+        if !frame.contains_rect(src_rect)
+            || src_rect.cols == 0
+            || src_rect.rows == 0
+            || warp_source_rect(t, out_rect, frame.cols, frame.rows)
+                .is_some_and(|need| !src_rect.contains_rect(&need))
+        {
+            return Err(PhotonError::InvalidParameter(format!(
+                "warp window {src_rect:?} of a {w}×{h} frame does not contain the samples output {out_rect:?} reads"
+            )));
+        }
+        let (sx0, sy0) = (src_rect.x0 as u32, src_rect.y0 as u32);
+        let (sw, sh) = (src_rect.cols as u32, src_rect.rows as u32);
+        check_capacity(src.len, u64::from(sw) * u64::from(sh) * u64::from(planes))?;
         let n = u64::from(ow) * u64::from(oh) * u64::from(planes);
         check_capacity(out.len, n)?;
+        if n == 0 {
+            return Ok(());
+        }
         let flag = u32::from(lanczos);
         let mut b = self.stream.launch_builder(&self.kernels.warp);
         b.arg(&src.slice)
             .arg(&w)
             .arg(&h)
+            .arg(&sx0)
+            .arg(&sy0)
+            .arg(&sw)
+            .arg(&sh)
             .arg(&mut out.slice)
+            .arg(&ox0)
+            .arg(&oy0)
             .arg(&ow)
             .arg(&oh)
             .arg(&planes)
@@ -102,10 +176,12 @@ impl CudaDevice {
             .arg(&t[4])
             .arg(&t[5])
             .arg(&flag);
-        // SAFETY: matches `ep_warp(const float*, uint32_t, uint32_t, float*, uint32_t, uint32_t,
-        // uint32_t, double ×6, uint32_t)`; `src` holds planes·w·h and `out` planes·ow·oh
-        // elements (checked above); the kernel only reads pixels inside [0, w) × [0, h) of each
-        // source plane (bounds tested before access).
+        // SAFETY: matches `ep_warp(const float*, uint32_t ×6, float*, uint32_t ×5, double ×6,
+        // uint32_t)`; `src` holds planes·sw·sh and `out` planes·ow·oh elements (checked above).
+        // The kernel reads only frame pixels inside [0, w) × [0, h) (bounds tested before
+        // access) within the 2 px before / 3 px after Lanczos support of a source coordinate;
+        // every such pixel lies in `warp_source_rect(out_rect)` (corner bounds plus a 1 px margin
+        // for rounding of interior coordinates), which `src_rect` contains (checked above).
         unsafe { b.launch(self.launch_cfg(n)) }.map_err(cuda_err)?;
         Ok(())
     }

@@ -488,3 +488,84 @@ fn warp_matches_cpu_reprojection() {
         );
     }
 }
+
+#[test]
+fn a_warp_window_is_bit_identical_to_the_whole_frame_and_runs_on_a_sibling_stream() {
+    use photon_core::{Band, warp_source_rect};
+    let Some(dev) = device() else { return };
+    let sib = dev.sibling().unwrap();
+    let (w, h) = (257u64, 191u64);
+    let data = mosaic(w as usize, h as usize);
+    let th = 31f64.to_radians();
+    let t = [th.cos(), -th.sin(), th.sin(), th.cos(), 40.3, -60.7];
+    let mut src = dev.alloc_zeros::<f32>(data.len()).unwrap();
+    dev.upload(&data, &mut src).unwrap();
+    let mut full = dev.alloc_zeros::<f32>(data.len()).unwrap();
+    let mut win_src = sib.alloc_zeros::<f32>(data.len()).unwrap();
+    let mut win_out = sib.alloc_zeros::<f32>(data.len()).unwrap();
+    for lanczos in [false, true] {
+        dev.warp(
+            &src, w as u32, h as u32, 1, &mut full, w as u32, h as u32, t, lanczos,
+        )
+        .unwrap();
+        let mut whole = vec![0f32; data.len()];
+        dev.download(&full, &mut whole).unwrap();
+        for (x0, y0, cols, rows) in [(0, 0, w, 13), (0, 90, w, 21), (100, 150, 57, 41)] {
+            let out = Band {
+                channel: 0,
+                x0,
+                y0,
+                cols,
+                rows,
+            };
+            let need = warp_source_rect(t, &out, w, h).unwrap();
+            let mut cutv = Vec::new();
+            for y in need.y0..need.y0 + need.rows {
+                let s = (y * w + need.x0) as usize;
+                cutv.extend_from_slice(&data[s..s + need.cols as usize]);
+            }
+            sib.upload(&cutv, &mut win_src).unwrap();
+            sib.warp_window(
+                &win_src,
+                &need,
+                w as u32,
+                h as u32,
+                1,
+                &mut win_out,
+                &out,
+                t,
+                lanczos,
+            )
+            .unwrap();
+            let mut got = vec![0f32; out.pixels_usize().unwrap()];
+            sib.download(&win_out, &mut got).unwrap();
+            for (k, g) in got.iter().enumerate() {
+                let (x, y) = (x0 + k as u64 % cols, y0 + k as u64 / cols);
+                let want = whole[(y * w + x) as usize];
+                assert!(
+                    g.to_bits() == want.to_bits() || (g.is_nan() && want.is_nan()),
+                    "lanczos {lanczos} {out:?} at ({x}, {y})"
+                );
+            }
+            // A window without the needed samples is refused before launch.
+            let short = Band {
+                rows: need.rows - 1,
+                ..need
+            };
+            assert!(
+                sib.warp_window(
+                    &win_src,
+                    &short,
+                    w as u32,
+                    h as u32,
+                    1,
+                    &mut win_out,
+                    &out,
+                    t,
+                    lanczos
+                )
+                .is_err()
+            );
+        }
+    }
+}

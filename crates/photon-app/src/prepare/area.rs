@@ -75,6 +75,19 @@ pub fn clip(subject: &Polygon, clipper: &Polygon) -> Polygon {
     out
 }
 
+/// A polygon in reference coordinates mapped into a frame through its reference → frame
+/// transform (an affine map keeps it convex), counter-clockwise.
+pub fn map(poly: &Polygon, ref_to_frame: &Affine) -> Polygon {
+    let mut q: Polygon = poly
+        .iter()
+        .map(|&(x, y)| ref_to_frame.apply(x, y))
+        .collect();
+    if q.len() >= 3 && signed_area(&q) < 0.0 {
+        q.reverse();
+    }
+    q
+}
+
 /// Inclusive pixel columns of row `y` inside a convex polygon, if any.
 pub fn row_span(poly: &Polygon, y: f64, width: u64) -> Option<(usize, usize)> {
     if poly.len() < 3 {

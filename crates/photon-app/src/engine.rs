@@ -453,12 +453,22 @@ fn worker(
             ) => {
                 probe.set_disk_path(output_dir);
                 let availability = probe.sample().availability();
-                let replan = |f: &[photon_core::FrameInfo], p: &photon_stacking::StackParams| {
-                    services::plan_stack(f, p, policy, availability, device.as_ref(), context_bytes)
+                let replan = |f: &[photon_core::FrameInfo],
+                              p: &photon_stacking::StackParams,
+                              r: services::Reserved| {
+                    services::plan_stack_reserved(
+                        f,
+                        p,
+                        policy,
+                        availability,
+                        device.as_ref(),
+                        context_bytes,
+                        r,
+                    )
                 };
                 let planned = match prepare.as_ref().filter(|o| o.needed(&frames)) {
                     Some(o) => crate::pipeline::plan_prepared(&frames, &params, o, &replan),
-                    None => replan(&frames, &params),
+                    None => replan(&frames, &params, Default::default()),
                 };
                 let ev = match planned {
                     Ok(plan) => Event::PlanReady {
@@ -617,8 +627,18 @@ fn worker(
                 }
                 probe.set_disk_path(output.parent().map(PathBuf::from).unwrap_or_default());
                 let availability = probe.sample().availability();
-                let replan = |f: &[photon_core::FrameInfo], p: &photon_stacking::StackParams| {
-                    services::plan_stack(f, p, policy, availability, device.as_ref(), context_bytes)
+                let replan = |f: &[photon_core::FrameInfo],
+                              p: &photon_stacking::StackParams,
+                              r: services::Reserved| {
+                    services::plan_stack_reserved(
+                        f,
+                        p,
+                        policy,
+                        availability,
+                        device.as_ref(),
+                        context_bytes,
+                        r,
+                    )
                 };
                 let preflight = crate::pipeline::plan_prepared(&frames, &params, &opts, &replan);
                 let (ram_budget, vram_budget) = match preflight {

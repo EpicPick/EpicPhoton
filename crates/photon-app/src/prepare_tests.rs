@@ -2,24 +2,24 @@ use super::*;
 use photon_io::scan::{ScanOutcome, scan_folder};
 use photon_registration::DetectOptions;
 
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 impl Rng {
-    fn next(&mut self) -> f64 {
+    pub(super) fn next(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
-    fn gauss(&mut self) -> f64 {
+    pub(super) fn gauss(&mut self) -> f64 {
         let (u, v) = (self.next().max(1e-12), self.next());
         (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
     }
 }
 
-const W: usize = 360;
-const H: usize = 270;
+pub(super) const W: usize = 360;
+pub(super) const H: usize = 270;
 
-fn sky(seed: u64) -> Vec<(f64, f64, f64)> {
+pub(super) fn sky(seed: u64) -> Vec<(f64, f64, f64)> {
     let mut rng = Rng(seed | 1);
     (0..90)
         .map(|_| {
@@ -34,7 +34,7 @@ fn sky(seed: u64) -> Vec<(f64, f64, f64)> {
 
 /// Renders the sky seen through `t` (reference → frame) with a transparency factor and a sky
 /// background level.
-fn render(
+pub(super) fn render(
     stars: &[(f64, f64, f64)],
     t: &Affine,
     transparency: f64,
@@ -57,7 +57,7 @@ fn render(
     img.into_iter().map(|v| v as f32).collect()
 }
 
-fn write(dir: &Path, name: &str, data: &[f32], channels: u32, bayer: Option<&str>) {
+pub(super) fn write(dir: &Path, name: &str, data: &[f32], channels: u32, bayer: Option<&str>) {
     let g = ImageGeometry::new(W as u64, H as u64, channels).unwrap();
     let mut o = FitsWriteOptions::default()
         .card_str("IMAGETYP", "Light", "")
@@ -68,7 +68,7 @@ fn write(dir: &Path, name: &str, data: &[f32], channels: u32, bayer: Option<&str
     write_fits_f32(&dir.join(name), g, data, &o).unwrap();
 }
 
-fn frames_in(dir: &Path) -> Vec<FrameInfo> {
+pub(super) fn frames_in(dir: &Path) -> Vec<FrameInfo> {
     scan_folder(dir, false, |_, _| {})
         .unwrap()
         .into_iter()
@@ -79,7 +79,7 @@ fn frames_in(dir: &Path) -> Vec<FrameInfo> {
         .collect()
 }
 
-fn rotation(deg: f64, tx: f64, ty: f64) -> Affine {
+pub(super) fn rotation(deg: f64, tx: f64, ty: f64) -> Affine {
     let th = deg.to_radians();
     Affine {
         a: th.cos(),
@@ -129,6 +129,7 @@ fn aligns_normalises_weights_and_excludes_unregistrable_frames() {
     let out = tmp.path().join("aligned");
     let o = PrepareOptions {
         reference: Some(frames[0].path.clone()),
+        keep_intermediates: true,
         ..Default::default()
     };
     let prep = prepare(
@@ -234,6 +235,7 @@ fn demosaics_bayer_lights_before_registration() {
     let frames = frames_in(tmp.path());
     let o = PrepareOptions {
         reference: Some(frames[0].path.clone()),
+        keep_intermediates: true,
         ..Default::default()
     };
     let est = estimate(&frames, None, &o).unwrap();
