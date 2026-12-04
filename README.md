@@ -276,7 +276,7 @@ Inputs: FITS (8/16/32/64-bit, float, BZERO/BSCALE, BLANK, IMAGE extensions), unc
 
 ## Credits and licences
 
-- Code: MIT OR Apache-2.0 (to be confirmed after the dependency audit, ADR-001 §1).
+- Code: MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). The dependencies of the programs are under permissive licences, checked by `cargo deny check licenses` ([deny.toml](deny.toml)), except camera RAW decoding: **Rawler** (dnglab project) under the **LGPL 2.1**, linked statically. Each release therefore carries Rawler's source, the complete source of that release and the steps to rebuild EpicPhoton with a modified Rawler ([licenses/RAWLER.md](licenses/RAWLER.md), [ADR-007](docs/adr/ADR-007-camera-raw-import.md)); the program archive includes `THIRD-PARTY-LICENSES.txt`.
 - Star catalogue: **Gaia DR3**, European Space Agency mission Gaia, processed by the Gaia Data Processing and Analysis Consortium (DPAC); Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1. The built-in pack (`assets/gaia/`) is shared under **CC BY-SA 3.0 IGO** — see [its notice](assets/gaia/NOTICE.md).
 - Name resolution: CDS Sesame (Strasbourg).
 - Methods: Richardson 1972, Lucy 1974, White 1994, Snyder et al. 1993 (deconvolution); Lupton et al. 2004 (arcsinh stretch); Lang et al. 2010 (blind astrometry); Mucciarelli & Bellazzini 2020 (colour–temperature); Wyman et al. 2013 (CIE fit); Fritsch & Carlson 1980 (monotone curves).

@@ -10,6 +10,26 @@ so the Studio's import works for every format without a special build. Rawler is
 is linked statically: **a binary built this way must not be redistributed** until the licence
 and relinking review is done. Local development builds are not affected.
 
+*Amended 2026-12-04 (licence review done):* binaries with Rawler may be redistributed when the
+release carries what LGPL-2.1 §6(a) asks for, which `scripts/release.ps1` produces and checks:
+
+- `rawler-<v>-source.tar.gz`: the crates.io package as linked, its SHA-256 checked against
+  `Cargo.lock`;
+- `EpicPhoton-v<v>-source.zip`: the complete source of the release (`git archive` of the tag);
+  the script builds the programs from that extracted archive, so the source is exactly theirs;
+- in the program archive: `LGPL-2.1.txt`, `RAWLER.md` (what Rawler is, the user's right to
+  modify and relink, and the steps: a `[patch.crates-io]` path entry and `cargo build`; tested
+  on 0.1.1 with a modified Rawler), `LICENSE-MIT`, `LICENSE-APACHE` and
+  `THIRD-PARTY-LICENSES.txt` (every crate's licence and notice, `cargo about`).
+
+The audit of both programs (`x86_64-pc-windows-msvc`, 373 crates with build dependencies)
+found permissive licences only (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0,
+CDLA-Permissive-2.0, CC0, 0BSD, Unlicense) plus Rawler. Rune's MPL-2.0 crates (`symphonia`,
+`spellbook`) are compiled only on macOS and Linux, not into the Windows programs. `deny.toml`
+(`cargo deny check licenses`) refuses any other copyleft licence; Rawler is its only exception.
+Releases 0.1.0 and 0.1.1, published before this review without these files, were repackaged
+with them (same executables, checked by SHA-256).
+
 The command handles one file or one directory of a single acquisition role. It
 accepts the modern extensions CR2, CR3, NEF, NRW, ARW, RAF, RW2, ORF, PEF, RWL and
 DNG as candidates; support depends on the camera, firmware and compression mode

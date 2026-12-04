@@ -96,6 +96,8 @@ target\release\epicphoton.exe develop datasets\dither-out\stack.fits -o datasets
 target\release\epicphoton.exe auto D:\session -o datasets\session-auto --json   # whole session, JSON report (ADR-009)
 target\release\epicphoton.exe analyze datasets\dither --backend cpu   # force the CPU preparation path
 powershell -File scripts\build-kernels.ps1    # regenerate kernels/*/generated/*.ptx after editing a .cu
+cargo deny check licenses                     # licence policy (deny.toml; cargo install cargo-deny)
+powershell -File scripts\release.ps1 -Ref v0.1.2   # release files (ADR-007): programs, sources, notices, sums
 ```
 
 Headless UI review (Rune tooling; debug builds or release with the `tooling` feature):
@@ -133,6 +135,9 @@ synchronously. Check every UI change at 1280×720, 1920×1080 and 3440×1440 and
 - **Files** stay under ~800 lines; tests in `tests.rs` / `tests/`.
 - **Docs**: update `docs/roadmap.md` status, the relevant ADR and `README.md` with each
   increment. Major stack, algorithm, licence, persistent-format or scope changes need a new ADR.
+- **Dependencies and releases**: `cargo deny check licenses` passes before a new dependency
+  lands (no copyleft beyond Rawler, ADR-007). Publish release files only from
+  `scripts/release.ps1`: never a program archive without its sources and notices.
 
 ## Tests and tolerances
 

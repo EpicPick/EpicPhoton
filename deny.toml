@@ -1,0 +1,32 @@
+# cargo-deny: licence policy of everything EpicPhoton ships (`cargo deny check licenses`).
+# Same accepted list as licenses/about.toml. Copyleft is refused except Rawler (LGPL-2.1,
+# camera RAW import), whose obligations are met as described in licenses/RAWLER.md (ADR-007).
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+exclude-dev = true
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+exceptions = [
+    { allow = ["LGPL-2.1"], crate = "rawler" },
+]
+
+[licenses.private]
+ignore = true
