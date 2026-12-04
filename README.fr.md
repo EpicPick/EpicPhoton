@@ -210,6 +210,18 @@ La machine servait à d'autres calculs GPU pendant ces mesures (une passe en flu
 
 L'exécution complète comprend les passes de préparation, elles aussi mesurées 36 s plus courtes (157,5 → 121,6 s) alors que leur code n'a pas changé et que leur première passe prend le même temps dans les deux versions ; cette part n'est pas revendiquée comme un gain.
 
+**Passes de préparation en recouvrement** (même session et même commande, 2026-12-04 ; même méthode ; [détails](docs/adr/ADR-012-streamed-preparation.md#overlapped-preparation-passes-2026-12-04)) : les passes 1 et 2 lisent les images suivantes, font le travail GPU de l'image en cours et analysent jusqu'à six images à la fois, au lieu d'une image après l'autre.
+
+| | v0.1.1 | Maintenant |
+|---|---:|---:|
+| Passes de préparation 1 + 2 | 116,3 s | **39,8 s** (2,92×) |
+| … passe 1 (étoiles) / passe 2 (fonds de ciel) | — | 20,6 s / 19,1 s |
+| Empilement (inchangé) | 52,2 s | 52,1 s |
+| Exécution complète | 169,9 s | **93,3 s** (1,82×) |
+| RAM des images en vol | une image | 1792 Mo (6 images) |
+| Pic de mémoire du processus | 4926 Mo | 4930 Mo |
+| Résultat (stack, cartes, rapports par image) | — | identique bit à bit, trois paires sur trois |
+
 **Aperçu du Studio après une modification** (Orion, 3865 × 2561 RGB, déconvolution en cache), toujours identique bit à bit à un rendu sans cache :
 
 | Modification | Avant optimisation | Maintenant |
@@ -222,7 +234,7 @@ L'exécution complète comprend les passes de préparation, elles aussi mesurée
 
 **Gaia** : l'index aveugle du pack intégré se construit en 13,1 s (pic de mémoire de travail : 560 Mo). Le pack lui-même a demandé environ 35 minutes de téléchargement depuis les services TAP publics, d'où le choix de l'intégrer au programme.
 
-**Tests** : 162 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
+**Tests** : 168 tests automatiques (GPU contre CPU, invariance hors mémoire, empilement à la volée contre images écrites, identité bit à bit avec et sans cache par empreintes enregistrées, fichiers hostiles, comptabilité des registres), `cargo clippy` sans avertissement.
 
 ---
 

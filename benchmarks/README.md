@@ -83,3 +83,24 @@ bit-identity of the outputs and analysis: [ADR-012, Measurements](../docs/adr/AD
 | Wall time | 306.3 s | 173.3 s |
 | Stack step | 147.9 s | 50.3 s |
 | Preparation passes (unchanged code, difference not attributed) | 157.5 s | 121.6 s |
+
+## 2026-12-04 — overlapped preparation passes (IC 1805)
+
+v0.1.1 (published executable, SHA-256 `bb860a4b…`) against branch `perf/prepare-passes`, release
+builds; GPU idle before each run (0–3 %); one warm-up per version, then three alternated runs;
+`stack --register --algo sigma --json` on the 420 Seestar frames. Raw rows (with the per-pass
+stage thread-seconds from the manifest, process peak working set and CPU time):
+[`2026-12-04-prepare-pipeline-ic1805.jsonl`](2026-12-04-prepare-pipeline-ic1805.jsonl).
+
+| Median of 3 (min–max) | v0.1.1 | branch |
+|---|---:|---:|
+| Wall time | 169.9 s (167.8–173.2) | 93.3 s (91.8–94.5) |
+| Preparation passes | 116.3 s (116.1–119.4) | 39.8 s (39.2–40.4) |
+| Pass 1 / pass 2 | — | 20.6 s / 19.1 s |
+| Stack step | 52.2 s (50.5–52.5) | 52.1 s (51.3–52.6) |
+| Process CPU time | 578.5 s | 721.1 s |
+| Peak working set | 4926 MB | 4930 MB |
+| VRAM peak | 1300 MB | 1300 MB |
+
+Stacks, coverage and rejection maps bit-identical in all three pairs; frame reports, weights and
+crop identical. Method and limits: ADR-012, "Overlapped preparation passes".

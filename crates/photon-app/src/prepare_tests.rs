@@ -1,6 +1,6 @@
 use super::*;
 use photon_io::scan::{ScanOutcome, scan_folder};
-use photon_registration::DetectOptions;
+use photon_registration::{DetectOptions, analyze};
 
 pub(super) struct Rng(pub(super) u64);
 impl Rng {

@@ -115,17 +115,21 @@ pub fn plan_prepared(
         pf.warnings.extend(w);
         pf.blockers.extend(b);
     }
+    // Passes 1 and 2 overlap up to SLOTS frames when the budget allows, one at least.
+    let prep_high =
+        est.ram_bytes + (crate::prepare::SLOTS as u64 - 1).saturating_mul(est.frame_bytes);
     pf.ram_lines.push(EstimateLine {
-        label: "Preparation (masters + one frame)".into(),
-        value: Estimate::exact(est.ram_bytes),
+        label: "Preparation (masters + frames in flight)".into(),
+        value: Estimate::range(est.ram_bytes, prep_high),
         confidence: Confidence::Exact,
         source: format!(
-            "calibrated, demosaiced and reprojected {} frame, luminance and statistics scratch; frames are prepared one at a time",
-            est.output
+            "calibrated, demosaiced and reprojected {} frame, luminance and statistics scratch, for 1 to {} frames read, prepared and analysed at once (as many as the RAM budget allows)",
+            est.output,
+            crate::prepare::SLOTS
         ),
     });
-    if est.ram_bytes > pf.ram_peak.high {
-        pf.ram_peak = Estimate::range(est.ram_bytes, est.ram_bytes + est.ram_bytes / 20);
+    if prep_high > pf.ram_peak.high {
+        pf.ram_peak = Estimate::range(est.ram_bytes.max(pf.ram_peak.low), prep_high);
     }
     if let Some(budget) = pf.budgets.ram
         && est.ram_bytes > budget

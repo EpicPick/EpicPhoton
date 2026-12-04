@@ -210,6 +210,18 @@ The machine was used for other GPU work during these runs (one streamed run took
 
 The whole run includes the preparation passes, which also measured 36 s shorter (157.5 → 121.6 s) although their code did not change and their first pass times the same in both versions; that part is not claimed as a gain.
 
+**Overlapped preparation passes** (same session and command, 2026-12-04; same method; [details](docs/adr/ADR-012-streamed-preparation.md#overlapped-preparation-passes-2026-12-04)): passes 1 and 2 read the next lights, do the GPU work of the current one and analyse up to six frames at once, instead of one frame at a time.
+
+| | v0.1.1 | Now |
+|---|---:|---:|
+| Preparation passes 1 + 2 | 116.3 s | **39.8 s** (2.92×) |
+| … pass 1 (stars) / pass 2 (backgrounds) | — | 20.6 s / 19.1 s |
+| Stack step (unchanged) | 52.2 s | 52.1 s |
+| Whole run (wall time) | 169.9 s | **93.3 s** (1.82×) |
+| RAM for frames in flight | one frame | 1792 MB (6 frames) |
+| Process peak working set | 4926 MB | 4930 MB |
+| Result (stack, maps, frame reports) | — | bit-identical, all three pairs |
+
 **Studio preview after one edit** (Orion, 3865 × 2561 RGB, deconvolution cached), all bit-identical to an uncached render:
 
 | Edit | Before optimisation | Now |
@@ -222,7 +234,7 @@ The whole run includes the preparation passes, which also measured 36 s shorter 
 
 **Gaia**: blind index of the built-in pack built in 13.1 s (peak working set 560 MB); the pack itself took about 35 minutes to download once from the public TAP services, which is why it ships inside the program.
 
-**Tests**: 162 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
+**Tests**: 168 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
 
 ---
 

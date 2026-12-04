@@ -89,6 +89,11 @@ impl<'d> GpuPrep<'d> {
     /// Reads, uploads, calibrates and demosaics one light on the device.
     pub fn load(&mut self, f: &FrameInfo) -> Result<()> {
         let img = crate::services::read_image(&f.path)?;
+        self.load_image(f, &img)
+    }
+
+    /// Uploads, calibrates and demosaics one light already read from `f`.
+    pub fn load_image(&mut self, f: &FrameInfo, img: &ImageF32) -> Result<()> {
         if img.geometry != self.g {
             return Err(PhotonError::Incompatible(format!(
                 "{} is {} but the lights are {}",

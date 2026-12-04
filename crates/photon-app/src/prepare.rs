@@ -18,9 +18,18 @@
 //! The intermediates are ordinary FITS frames stacked by the existing engine (any algorithm,
 //! CUDA or CPU, out-of-core). They carry `EPREGIST = T` so a folder import ignores them.
 
+mod analyse;
 mod area;
 mod gpu;
+pub mod pipeline;
 pub mod stream;
+
+pub use analyse::analyze_frames;
+use analyse::analyze_frames_timed;
+
+/// Frames prepared at once in passes 1 and 2 when the RAM budget allows: reading, GPU work and
+/// CPU analysis overlap ([`pipeline`]).
+pub const SLOTS: usize = 6;
 
 use photon_core::{CancelToken, FrameId, FrameInfo, ImageF32, ImageGeometry, PhotonError, Result};
 use photon_io::FitsHeader;
@@ -28,8 +37,7 @@ use photon_io::fits::{FitsWriteOptions, write_fits_f32};
 use photon_processing::cfa::{CfaPattern, DemosaicMethod, demosaic, output_geometry};
 use photon_processing::stats::median_in_place;
 use photon_registration::{
-    Affine, DetectOptions, FrameMetrics, Interpolation, MatchOptions, Registration, Star,
-    TransformKind, analyze, register, warp,
+    Affine, FrameMetrics, Interpolation, MatchOptions, Registration, TransformKind, register, warp,
 };
 use photon_resources::Ledger;
 use photon_stacking::CalibrationSpec;
@@ -123,6 +131,10 @@ pub struct Preparation {
     pub elapsed_s: f64,
     /// Calibration, demosaicing and reprojection ran on the GPU.
     pub accelerated: bool,
+    /// Pass 1 (star analysis) and, when nothing is written, pass 2 (background medians): wall
+    /// time, thread-seconds per stage and frames in flight ([`pipeline`]).
+    pub analyse_times: Option<pipeline::PassTimes>,
+    pub background_times: Option<pipeline::PassTimes>,
     /// Set when the stack prepared each band on the fly (no intermediates, ADR-012).
     pub streamed: Option<StreamReport>,
 }
@@ -158,8 +170,11 @@ pub struct StreamReport {
 pub struct PrepareEstimate {
     /// Geometry of the intermediates (RGB after demosaicing).
     pub output: ImageGeometry,
-    /// Peak host bytes: masters plus one frame's working set.
+    /// Least host bytes the preparation needs: masters plus one frame's working set.
     pub ram_bytes: u64,
+    /// One frame's working set. Passes 1 and 2 prepare up to [`SLOTS`] frames at once when the
+    /// RAM budget allows ([`pipeline`]): the peak is `ram_bytes + (slots - 1) × frame_bytes`.
+    pub frame_bytes: u64,
     /// Disk taken by the intermediates of every frame.
     pub temp_disk_bytes: u64,
 }
@@ -206,6 +221,7 @@ pub fn estimate(
     Ok(PrepareEstimate {
         output: out,
         ram_bytes: masters * 4 * p_in * u64::from(g.channels) + frame,
+        frame_bytes: frame,
         temp_disk_bytes: fits_bytes(out)? * frames.len() as u64,
     })
 }
@@ -326,43 +342,6 @@ fn gpu_prep<'d>(
         .ok()
 }
 
-/// Pass 1 on its own: calibrated, demosaiced star metrics of every light (Analyse step). With
-/// a CUDA device, calibration, demosaicing and luminance run on the GPU.
-pub fn analyze_frames(
-    frames: &[FrameInfo],
-    cal: Option<&CalibrationSpec>,
-    o: &PrepareOptions,
-    device: Option<&photon_cuda::CudaDevice>,
-    ram: &Arc<Ledger>,
-    cancel: &CancelToken,
-    progress: &mut dyn FnMut(&Progress),
-) -> Result<Vec<(Vec<Star>, FrameMetrics)>> {
-    let est = estimate(frames, cal, o)?;
-    let cfa = cfa_of(frames)?;
-    let masters = load_masters(cal, frames[0].geometry, ram)?;
-    let mut gpu = gpu_prep(device, frames, cfa.as_ref(), o, &masters);
-    let t0 = Instant::now();
-    let total = frames.len() as u64;
-    let mut out = Vec::with_capacity(frames.len());
-    let (w, h) = (est.output.width as usize, est.output.height as usize);
-    for (i, f) in frames.iter().enumerate() {
-        cancel.check()?;
-        let _work = ram.reserve(est.ram_bytes)?;
-        let lum = match gpu.as_mut() {
-            Some(g) => {
-                g.load(f)?;
-                g.luminance()?
-            }
-            None => luminance(&load(f, &masters, cfa.as_ref(), o.demosaic)?),
-        };
-        let (mut stars, metrics) = analyze(&lum, w, h, &DetectOptions::default());
-        stars.truncate(MatchOptions::default().refine_stars);
-        out.push((stars, metrics));
-        progress(&progress_of("Analysing frames", i as u64 + 1, total, t0));
-    }
-    Ok(out)
-}
-
 /// Runs both passes and writes the intermediates into `dir` (created if needed).
 #[allow(clippy::too_many_arguments)]
 pub fn prepare(
@@ -379,14 +358,15 @@ pub fn prepare(
     let est = estimate(frames, cal, o)?;
     let n = frames.len();
     // Pass 1 (n units), then one unit per written frame (known after registration).
-    let analysed = analyze_frames(frames, cal, o, device, ram, cancel, &mut |p| {
-        progress(&progress_of(
-            "Analysing frames",
-            p.done_units,
-            2 * n as u64,
-            t0,
-        ));
-    })?;
+    let (analysed, pass1_times) =
+        analyze_frames_timed(frames, cal, o, device, ram, cancel, &mut |p| {
+            progress(&progress_of(
+                "Analysing frames",
+                p.done_units,
+                2 * n as u64,
+                t0,
+            ));
+        })?;
     let mut reports: Vec<FrameReport> = frames
         .iter()
         .zip(&analysed)
@@ -510,9 +490,72 @@ pub fn prepare(
     let order: Vec<usize> = std::iter::once(r)
         .chain(included.iter().copied().filter(|&i| i != r))
         .collect();
-    let mut ref_bg: Vec<f64> = Vec::new();
     let total = (n + order.len()) as u64;
-    for (k, &i) in order.iter().enumerate() {
+    // Backgrounds on the frame's own samples of the common sky (ADR-012): the common area
+    // mapped into the frame. No reprojection is needed to measure them.
+    let sky_of = |i: usize| {
+        if i != r && o.register {
+            area::map(&common, &transforms[i])
+        } else {
+            common.clone()
+        }
+    };
+    let offsets_of = |bg: &[f64], ref_bg: &[f64], scale: f64| -> Vec<f64> {
+        if o.normalize {
+            bg.iter()
+                .zip(ref_bg)
+                .map(|(b, rb)| rb - b * scale)
+                .collect()
+        } else {
+            vec![0.0; bg.len()]
+        }
+    };
+    let mut pass2_times = None;
+    if !write {
+        // Only the backgrounds are needed: frames overlap (pipeline), then the offsets.
+        let (slots, slots_ram) = pipeline::reserve_slots(ram, est.frame_bytes, SLOTS)?;
+        let mut finished = 0;
+        let (bgs, times) = pipeline::run(
+            order.len(),
+            slots,
+            cancel,
+            |k| {
+                let f = &frames[order[k]];
+                if accelerated {
+                    crate::services::read_image(&f.path)
+                } else {
+                    load(f, &masters, cfa.as_ref(), o.demosaic)
+                }
+            },
+            |k, img| match gpu.as_mut() {
+                Some(g) => {
+                    g.load_image(&frames[order[k]], &img)?;
+                    g.output(None, o.interpolation)
+                }
+                None => Ok(img),
+            },
+            |k, native| Ok(backgrounds(&native, &sky_of(order[k]))),
+            |_| {
+                finished += 1;
+                progress(&progress_of(
+                    "Measuring backgrounds",
+                    (n + finished) as u64,
+                    total,
+                    t0,
+                ));
+            },
+        )?;
+        // `order` starts with the reference.
+        for (k, &i) in order.iter().enumerate() {
+            reports[i].offsets = offsets_of(&bgs[k], &bgs[0], reports[i].scale);
+        }
+        pass2_times = Some(pipeline::PassTimes {
+            ram_reserved: slots_ram.bytes(),
+            ..times
+        });
+    }
+    let mut ref_bg: Vec<f64> = Vec::new();
+    for (k, &i) in order.iter().enumerate().filter(|_| write) {
         cancel.check()?;
         let _work = ram.reserve(est.ram_bytes)?;
         let moved = i != r && o.register;
@@ -524,67 +567,47 @@ pub fn prepare(
             }
             None => load(&frames[i], &masters, cfa.as_ref(), o.demosaic)?,
         };
-        // Backgrounds on the frame's own samples of the common sky (ADR-012): the common area
-        // mapped into the frame. No reprojection is needed to measure them.
-        let sky = if moved {
-            area::map(&common, &transforms[i])
-        } else {
-            common.clone()
-        };
         let scale = reports[i].scale;
-        let bg = backgrounds(&native, &sky);
+        let bg = backgrounds(&native, &sky_of(i));
         if i == r {
             ref_bg = bg.clone();
         }
-        let offsets: Vec<f64> = if o.normalize {
-            bg.iter()
-                .zip(&ref_bg)
-                .map(|(b, rb)| rb - b * scale)
-                .collect()
-        } else {
-            vec![0.0; bg.len()]
+        let offsets = offsets_of(&bg, &ref_bg, scale);
+        let mut img = match (moved, gpu.as_mut()) {
+            (true, Some(g)) => g.output(Some(&transforms[i]), o.interpolation)?,
+            (true, None) => warp(&native, &transforms[i], w, h, o.interpolation)?,
+            (false, _) => native,
         };
-        if write {
-            let mut img = match (moved, gpu.as_mut()) {
-                (true, Some(g)) => g.output(Some(&transforms[i]), o.interpolation)?,
-                (true, None) => warp(&native, &transforms[i], w, h, o.interpolation)?,
-                (false, _) => native,
-            };
-            if o.normalize {
-                let plane = img.data.len() / offsets.len();
-                img.data
-                    .par_chunks_mut(plane)
-                    .zip(&offsets)
-                    .for_each(|(p, off)| {
-                        for v in p.iter_mut() {
-                            *v = (f64::from(*v) * scale + off) as f32;
-                        }
-                    });
-            }
-            let path = dir.join(format!(
-                "{:05}_{}.fits",
-                i,
-                frames[i]
-                    .path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ));
-            write_fits_f32(
-                &path,
-                img.geometry,
-                &img.data,
-                &card_set(&frames[i], &frames[r], &reports[i], scale, &offsets),
-            )?;
-            reports[i].output = Some(path);
+        if o.normalize {
+            let plane = img.data.len() / offsets.len();
+            img.data
+                .par_chunks_mut(plane)
+                .zip(&offsets)
+                .for_each(|(p, off)| {
+                    for v in p.iter_mut() {
+                        *v = (f64::from(*v) * scale + off) as f32;
+                    }
+                });
         }
+        let path = dir.join(format!(
+            "{:05}_{}.fits",
+            i,
+            frames[i]
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+        write_fits_f32(
+            &path,
+            img.geometry,
+            &img.data,
+            &card_set(&frames[i], &frames[r], &reports[i], scale, &offsets),
+        )?;
+        reports[i].output = Some(path);
         reports[i].offsets = offsets;
         progress(&progress_of(
-            if write {
-                "Writing aligned frames"
-            } else {
-                "Measuring backgrounds"
-            },
+            "Writing aligned frames",
             (n + k + 1) as u64,
             total,
             t0,
@@ -646,6 +669,8 @@ pub fn prepare(
         options: o.clone(),
         elapsed_s: t0.elapsed().as_secs_f64(),
         accelerated,
+        analyse_times: Some(pass1_times),
+        background_times: pass2_times,
         streamed: None,
     })
 }
@@ -662,6 +687,7 @@ fn score(m: &FrameMetrics) -> f64 {
 fn backgrounds(img: &ImageF32, common: &area::Polygon) -> Vec<f64> {
     let g = img.geometry;
     (0..g.channels)
+        .into_par_iter()
         .map(|c| {
             let plane = img.plane(c);
             let mut v: Vec<f32> = (0..g.height)
