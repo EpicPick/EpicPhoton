@@ -60,7 +60,7 @@ Phases follow ADR-001 §15. Status: ✅ done and verified · 🟡 partial · ⬜
 | P3-2 | Checkpoints, pause/resume | Atomic checkpoints with hashes; resume after kill gives identical output | ⬜ |
 | P3-3 | OOM and disk-full injection | Recoverable OOM shrinks bands and replans at last checkpoint; disk-full suspends before writing | ⬜ |
 | P3-4 | Leak checks | Ledgers at zero after N jobs and cancellations (unit-tested now for single jobs) | 🟡 |
-| P3-5 | Streamed preparation (ADR-012) | No aligned intermediates on disk: each band prepared on the fly from source windows, bit-identical to the intermediates; measured disk peak and time on real sessions | ✅ bit-identical on CPU and GPU (calibrated Bayer, rotations, meridian flip, 8 bands per channel); measurements in the README; GPU demosaicing of band windows and two GPU streams: IC 1805 stack step 147.9 → 50.3 s, bit-identical (2026-12-03) |
+| P3-5 | Streamed preparation (ADR-012) | No aligned intermediates on disk: each band prepared on the fly from source windows, bit-identical to the intermediates; measured disk peak and time on real sessions | ✅ bit-identical on CPU and GPU (calibrated Bayer, rotations, meridian flip, 8 bands per channel); measurements in the README; GPU demosaicing of band windows and two GPU streams: IC 1805 stack step 147.9 → 50.3 s, bit-identical (2026-12-03); passes 1 and 2 overlap up to six frames (reading, GPU, analysis): IC 1805 preparation 116.3 → 39.8 s, bit-identical (2026-12-04) |
 
 ## Phase 4 — studio
 

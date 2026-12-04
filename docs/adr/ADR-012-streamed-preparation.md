@@ -80,6 +80,23 @@ reading, calibrating and demosaicing on the CPU, reprojecting and waiting for a 
 stream, and for the GPU path the host seconds uploading, waiting for the kernels and
 downloading, the device seconds of the kernels (CUDA events) and the number of device calls.
 
+### 4. Passes 1 and 2 overlap their frames (2026-12-04)
+
+Pass 1 (star analysis) and, when nothing is written, pass 2 (background medians) used to take
+one frame at a time: read, GPU, then CPU, nothing overlapping. They now run through
+`prepare::pipeline`: reader threads read the next files (and, without a GPU, calibrate and
+demosaic them), the calling thread does the GPU work of one frame at a time (the job's single
+context), and worker threads detect stars or take the background medians (the three channels in
+parallel). Each stage computes one frame from that frame's data only and results are kept by
+frame index, so the outcome is the serial loop's, bit for bit, whatever the order of completion.
+At most `SLOTS` (6) frames are between the start of their read and the end of their analysis
+(one token per slot); `reserve_slots` reserves that many frame working sets on the job's RAM
+ledger before the pass, or fewer when the budget is short, down to one (the former serial loop).
+The preflight shows the preparation's RAM as a range from one to `SLOTS` frames; the manifest
+records, per pass, the wall time, the thread-seconds of each stage, the slots and the RAM
+reserved (`analyse_times`, `background_times`). Writing intermediates (`keep_intermediates`)
+keeps the serial loop.
+
 ## Verification
 
 - Windows bit-identical to whole frames: demosaicing (Bayer, X-Trans, bilinear and super-pixel,
@@ -93,6 +110,11 @@ downloading, the device seconds of the kernels (CUDA events) and the number of d
   bit-identical to the stack of the written intermediates, pixel values and kept counts, on the
   CPU and on the GPU (RTX 3090, with GPU demosaicing asserted); RAM and VRAM ledgers return to
   zero.
+- Overlapped passes (`pipeline_tests.rs`): results in item order and equal to the serial loop
+  for 1 to 9 slots with uneven delays, each item read once; never more items in flight than
+  slots; an error in any stage is returned without hanging; cancellation; no items; slots
+  following the RAM budget and released with their guard. End to end, the streamed stack tests
+  above run through it.
 
 ## Measurements
 
@@ -154,6 +176,42 @@ What bounds the stack step now: the Lanczos-3 kernel (FP64, 24 `sin` per pixel; 
 device-seconds over two concurrent streams, about 40 s of GPU time) and pageable copies. The
 FP64 arithmetic is kept: lower precision would change the result.
 
+### Overlapped preparation passes (2026-12-04)
+
+Same session and command; v0.1.1 (the published executable) against this change, release
+builds of Rust 1.99.1, driver 610.88; GPU idle before each run (0–3 %); no compilation during
+the runs; OS file cache warm; one warm-up per version, then three runs per version, alternated;
+median (min–max). Raw rows: `benchmarks/2026-12-04-prepare-pipeline-ic1805.jsonl`.
+
+First, the serial passes instrumented (one run): pass 1 took 65.0 s (reading 10.9 s, GPU
+14.0 s, star detection 39.0 s), pass 2 57.1 s (reading 6.5 s, GPU 13.5 s, background medians
+34.9 s, one channel after the other on one thread), every stage waiting for the others.
+
+| | v0.1.1 | this change |
+|---|---:|---:|
+| Wall time | 169.9 s (167.8–173.2) | **93.3 s** (91.8–94.5) |
+| Preparation passes 1 + 2 | 116.3 s (116.1–119.4) | **39.8 s** (39.2–40.4) |
+| … pass 1 (analysis) | — (65.0 s instrumented) | 20.6 s (20.1–21.2) |
+| … pass 2 (backgrounds) | — (57.1 s instrumented) | 19.1 s (19.0–19.1) |
+| Stack step (code unchanged) | 52.2 s (50.5–52.5) | 52.1 s (51.3–52.6) |
+| Pass 1 thread-s: reading / GPU / stars | — | 16.6 / 11.7 / 81.0 |
+| Pass 2 thread-s: reading / GPU / medians | — | 15.1 / 19.0 / 38.8 |
+| Frames in flight, RAM reserved for them | 1 | 6, 1792 MB (6 × 299 MB) |
+| Process CPU time | 578.5 s | 721.1 s |
+| Process peak working set | 4926 MB | 4930 MB |
+| VRAM peak / disk peak | 1300 MB / 0.4 GB | 1300 MB / 0.4 GB |
+| Output (stack, coverage, low and high rejection maps) | — | **bit-identical in all three pairs** (0 of 24 883 200 words each); frame reports, weights and crop identical |
+
+The preparation is 2.92× faster (−76.5 s) and the whole run 1.82× faster (−76.6 s). Thread-
+seconds of a stage grow when frames share the CPU (star detection 39 → 81 thread-s for the
+same work, process CPU time +25 %): the overlap buys wall time with CPU contention. The peak
+working set does not change because the stack step's staging (3610 MB) stays the largest.
+VRAM figures here are 10⁶ bytes (1300 MB = the 1240 MiB written in the previous section).
+
+What bounds the passes now: pass 1 is CPU-bound by star detection (4 to 8 workers measured
+the same, 21.3 and 22.8 s, `analyze --register`); pass 2 by its GPU stage (19.0 of 19.1 s),
+mostly the download of each demosaiced frame (three planes, about 100 MB) for the CPU medians.
+
 ## Consequences
 
 - Temporary disk of a prepared stack: the result and its maps only.
@@ -171,3 +229,8 @@ FP64 arithmetic is kept: lower precision would change the result.
   to ask for the three channels together); copies use pageable memory; calibration and
   super-pixel demosaicing stay on the CPU; the preparation passes (122–158 s on IC 1805) are
   now most of a run. Measured on one session and one machine only.
+- Limits of the overlapped passes (2026-12-04): up to six frame working sets in RAM at once
+  (fewer when the budget is short); more CPU time in total; writing intermediates keeps the
+  serial loop; pass 2 still downloads every demosaiced frame to take its medians on the CPU
+  (an exact median on the GPU would remove that copy), and star detection stays on the CPU.
+  Measured on one session and one machine only.
