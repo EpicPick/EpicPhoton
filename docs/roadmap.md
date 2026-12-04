@@ -33,7 +33,7 @@ Phases follow ADR-001 §15. Status: ✅ done and verified · 🟡 partial · ⬜
 | P1-9 | Studio vertical slice | Import → preview → preflight → run/cancel with progress → result preview → reveal output | ✅ (interactive run by a person ⬜) |
 | P1-10 | Pinned staging and GPU FITS decoding | Bounded host prefetch; i16 uploads use 2 B/sample; exact decode tests and measured A/B against host decode | ✅ ([benchmarks](../benchmarks/README.md)) |
 | P1-11 | Project storage (SQLite) | `project.sqlite` schema v1 (ADR-001 §8), migrations tested, keyset pagination | ⬜ |
-| P1-12 | Drop MPL deps from the UI build | Build Rune without `ogg-audio`/`hunspell` if unused; licence audit has no MPL-2.0 | ⬜ |
+| P1-12 | Drop MPL deps from the UI build | Build Rune without `ogg-audio`/`hunspell` if unused; licence audit has no MPL-2.0 | 🟡 audit done (ADR-007, 2026-12-04): the Windows programs contain no MPL-2.0 (Rune compiles `symphonia`/`spellbook` only on macOS/Linux), `cargo deny check licenses` enforces it; turning the features off for Linux builds pending |
 | P1-13 | Overlap GPU upload and compute | Independent CUDA buffers/streams with event ownership; verify overlap in traces and measure end-to-end | ⬜ |
 
 ## Phase 2 — deep sky

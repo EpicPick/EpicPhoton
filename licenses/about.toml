@@ -1,0 +1,26 @@
+# cargo-about configuration: third-party notices shipped with every release archive.
+# scripts/release.ps1 runs `cargo about generate -c licenses/about.toml licenses/third-party.hbs`
+# for each released binary. The accepted list matches deny.toml.
+
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+accepted = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    # Rawler only (camera RAW import): see licenses/RAWLER.md for how the LGPL is met.
+    "LGPL-2.1",
+]

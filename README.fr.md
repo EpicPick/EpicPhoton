@@ -276,7 +276,7 @@ Entrées : FITS (8/16/32/64 bits, flottants, BZERO/BSCALE, BLANK, extensions IMA
 
 ## Crédits et licences
 
-- Code : MIT OU Apache-2.0 (à confirmer après l'audit des dépendances, ADR-001 §1).
+- Code : MIT OU Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Les dépendances des programmes sont sous licences permissives, vérifiées par `cargo deny check licenses` ([deny.toml](deny.toml)), sauf le décodage des RAW d'appareil photo : **Rawler** (projet dnglab), sous **LGPL 2.1**, lié en statique. Chaque version publiée fournit donc les sources de Rawler, les sources complètes de cette version et la marche à suivre pour recompiler EpicPhoton avec un Rawler modifié ([licenses/RAWLER.md](licenses/RAWLER.md), [ADR-007](docs/adr/ADR-007-camera-raw-import.md)) ; l'archive des programmes contient `THIRD-PARTY-LICENSES.txt`.
 - Catalogue d'étoiles : **Gaia DR3**, mission Gaia de l'Agence spatiale européenne, traitée par le Gaia Data Processing and Analysis Consortium (DPAC) ; Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1. Le pack intégré (`assets/gaia/`) est partagé sous **CC BY-SA 3.0 IGO** — voir [sa notice](assets/gaia/NOTICE.md).
 - Résolution des noms d'objets : CDS Sesame (Strasbourg).
 - Méthodes : Richardson 1972, Lucy 1974, White 1994, Snyder et al. 1993 (déconvolution) ; Lupton et al. 2004 (étirement arcsinh) ; Lang et al. 2010 (astrométrie aveugle) ; Mucciarelli & Bellazzini 2020 (couleur–température) ; Wyman et al. 2013 (ajustement CIE) ; Fritsch & Carlson 1980 (courbes monotones).
