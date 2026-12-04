@@ -15,7 +15,8 @@ release carries what LGPL-2.1 §6(a) asks for, which `scripts/release.ps1` produ
 
 - `rawler-<v>-source.tar.gz`: the crates.io package as linked, its SHA-256 checked against
   `Cargo.lock`;
-- `EpicPhoton-v<v>-source.zip`: the complete source of the release (`git archive` of the tag);
+- `EpicPhoton-v<v>-source.zip`: the complete source of the release (`git archive` of the tag, without the pictures under
+  `docs/`);
   the script builds the programs from that extracted archive, so the source is exactly theirs;
 - in the program archive: `LGPL-2.1.txt`, `RAWLER.md` (what Rawler is, the user's right to
   modify and relink, and the steps: a `[patch.crates-io]` path entry and `cargo build`; tested
