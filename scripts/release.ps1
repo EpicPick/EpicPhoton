@@ -1,6 +1,6 @@
 # Builds the files of a GitHub release of EpicPhoton (ADR-007, licenses/RAWLER.md):
 #   EpicPhoton-v<version>-windows-x64.zip   programs, READMEs, licences and third-party notices
-#   EpicPhoton-v<version>-source.zip        complete source of <Ref> (git archive)
+#   EpicPhoton-v<version>-source.zip        complete source of <Ref> (git archive, without docs/ pictures)
 #   rawler-<version>-source.tar.gz          the Rawler crate as linked, checked against Cargo.lock
 #   SHA256SUMS.txt                          every file of the archive and the three files above
 #
@@ -35,9 +35,12 @@ if (Test-Path $dest) { throw "$dest exists: remove it first (nothing is overwrit
 New-Item -ItemType Directory $dest | Out-Null
 Write-Host "EpicPhoton $version from $Ref -> $dest"
 
-# 1. Complete source of the release.
+# 1. Complete source of the release: every tracked file except the pictures under docs/
+#    (screenshots and comparisons, ~170 MB, not needed to build; they stay in the repository).
+#    The build below runs on this archive, so it proves nothing needed was left out.
 $srcZip = "$dest\$name-source.zip"
-Invoke-Checked "git archive" { git -C $repo archive --format=zip --prefix="$name/" -o $srcZip $Ref }
+$noDocPictures = ":(exclude,glob)docs/**/*.png", ":(exclude,glob)docs/**/*.jpg"
+Invoke-Checked "git archive" { git -C $repo archive --format=zip --prefix="$name/" -o $srcZip $Ref -- . $noDocPictures }
 Expand-Archive $srcZip "$dest\build"
 $src = "$dest\build\$name"
 

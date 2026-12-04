@@ -17,7 +17,7 @@ To meet section 6 of the LGPL, every release on
 - `rawler-0.8.0-source.tar.gz`: the complete source of Rawler as linked (the crates.io package
   `rawler-0.8.0.crate`, whose SHA-256 is recorded in `Cargo.lock` and in `SHA256SUMS.txt`);
 - `EpicPhoton-v<version>-source.zip`: the complete source of that EpicPhoton version, with its
-  `Cargo.lock` and the generated CUDA PTX, from which the executables in the archive were built.
+  `Cargo.lock` and the generated CUDA PTX (the documentation pictures are left out), from which the executables in the archive were built.
 
 You may modify Rawler and rebuild EpicPhoton with your modified version, for your own use, and
 reverse-engineer EpicPhoton to debug such modifications. Nothing in EpicPhoton's licence or
