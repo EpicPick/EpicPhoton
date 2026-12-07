@@ -98,7 +98,7 @@ target\release\epicphoton.exe auto D:\session -o datasets\session-auto --json   
 target\release\epicphoton.exe analyze datasets\dither --backend cpu   # force the CPU preparation path
 powershell -File scripts\build-kernels.ps1    # regenerate kernels/*/generated/*.ptx after editing a .cu
 cargo deny check licenses                     # licence policy (deny.toml; cargo install cargo-deny)
-powershell -File scripts\release.ps1 -Ref v0.1.2   # release files (ADR-007): programs, sources, notices, sums
+powershell -File scripts\release.ps1 -Ref v0.1.3   # release files (ADR-007): programs, sources, notices, sums
 ```
 
 Headless UI review (Rune tooling; debug builds or release with the `tooling` feature):
