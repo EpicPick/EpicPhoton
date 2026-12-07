@@ -14,6 +14,7 @@ pub mod calibration;
 pub mod cfa_check;
 pub mod develop;
 mod develop_cache;
+pub mod dual_band;
 mod engine;
 mod events;
 pub mod gaia;

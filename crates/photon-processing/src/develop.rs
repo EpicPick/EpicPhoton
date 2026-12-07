@@ -129,6 +129,17 @@ pub struct DevelopParams {
     /// Star reduction strength in [0, 1] ([`crate::starmask`]); 0 disables it.
     #[serde(default)]
     pub star_reduction: f32,
+    /// Dual-band (Hα + OIII) image of a colour camera ([`crate::narrowband`], ADR-013): the
+    /// bands extracted and composed (HOO, or one band in mono) before every other step; the
+    /// camera colour matrix (daylight, broadband) is not applied then.
+    #[serde(default)]
+    pub dual_band: crate::narrowband::DualBand,
+    /// Share of Hα removed from OIII ([`crate::narrowband::extract`]), in [0, 1].
+    #[serde(default)]
+    pub dual_band_leak: f32,
+    /// Measure that share on the image's nebula instead ([`crate::narrowband::estimate_leak`]).
+    #[serde(default)]
+    pub dual_band_measure_leak: bool,
 }
 
 /// How a colour plane was moved onto the green one.
@@ -165,6 +176,9 @@ impl Default for DevelopParams {
             psf: Vec::new(),
             color_matrix: None,
             star_reduction: 0.0,
+            dual_band: crate::narrowband::DualBand::Off,
+            dual_band_leak: 0.0,
+            dual_band_measure_leak: false,
         }
     }
 }
@@ -197,6 +211,8 @@ pub struct DevelopReport {
     pub stretch_target: Option<f32>,
     /// Stars detected and reduced (0 when star reduction is off).
     pub stars_reduced: usize,
+    /// The dual-band composition and the levels of its bands, when it ran (ADR-013).
+    pub dual_band: Option<crate::narrowband::DualBandReport>,
 }
 
 /// Midtones transfer function: 0 → 0, `m` → 0.5, 1 → 1.
@@ -280,18 +296,19 @@ pub fn develop_linear(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, De
 /// The steps of [`develop_linear`] up to and including the deconvolution.
 pub fn develop_linear_pre(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopReport)> {
     validate(img, p)?;
+    let mut report = DevelopReport::default();
     let mut out = match p.crop {
         Some(c) => crop(img, c)?,
         None => img.clone(),
     };
     let g = out.geometry;
     let (w, h) = (g.width as usize, g.height as usize);
-    let mut report = DevelopReport::default();
     if p.remove_banding {
         crate::denoise::remove_banding(&mut out)?;
     }
     if let Some(m) = p.color_matrix
         && g.channels == 3
+        && p.dual_band == crate::narrowband::DualBand::Off
     {
         crate::colour::apply_matrix(&mut out, &m)?;
     }
@@ -330,6 +347,19 @@ pub fn develop_linear_pre(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32
             report.surfaces.push(s);
         }
     }
+    // Dual-band: the bands are extracted from the RGB planes cleared of banding and gradients
+    // (the leak is measured on the nebula above a flat sky), then composed (ADR-013).
+    if p.dual_band != crate::narrowband::DualBand::Off {
+        let (composed, r) = crate::narrowband::develop_step(
+            &out,
+            p.dual_band,
+            p.dual_band_leak,
+            p.dual_band_measure_leak,
+        )?;
+        out = composed;
+        report.dual_band = Some(r);
+    }
+    let g = out.geometry;
     if p.neutralize_background && g.channels > 1 {
         // The sky's level, not a surface's mean over the frame: a red nebula over much of it
         // (Orion) raised the red mean, and equalising means left the dark sky cyan.

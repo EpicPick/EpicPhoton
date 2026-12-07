@@ -84,6 +84,8 @@ pub struct AutoReport {
     pub stack_stats: Option<RunStats>,
     pub develop: DevelopParams,
     pub develop_report: Option<DevelopReport>,
+    /// Why the lights were treated as dual-band (Hα + OIII, composed as HOO; ADR-013).
+    pub dual_band: Option<String>,
     pub warnings: Vec<String>,
     /// Seconds per step.
     pub timings: Vec<(String, f64)>,
@@ -219,6 +221,17 @@ pub fn stack_color_matrix(stack: &Path) -> Option<[f64; 9]> {
     r.frame_info(photon_core::FrameId(0)).color_matrix
 }
 
+/// Why a stack is a dual-band (Hα + OIII) image of a colour camera, from the `FILTER` and
+/// `INSTRUME` its sources share ([`photon_processing::narrowband::detect`]); `None` otherwise.
+pub fn stack_dual_band(stack: &Path) -> Option<String> {
+    let r = photon_io::source::ImageReader::open(stack).ok()?;
+    let f = r.frame_info(photon_core::FrameId(0));
+    if f.geometry.channels != 3 {
+        return None;
+    }
+    photon_processing::narrowband::detect(f.filter.as_deref(), f.camera.as_deref())
+}
+
 /// The stack's header pointing as a plate-solving hint (ADR-010): `RA`, `DEC` and an image scale
 /// from `FOCALLEN` and `XPIXSZ` (0, searched by the solver, when either is missing); `None`
 /// without a position.
@@ -289,6 +302,10 @@ pub fn auto_develop(
         psf: Vec::new(),
         // Halves the field stars (0.5): stronger erosion turns dense clusters into streaks.
         star_reduction: 0.5,
+        // Set by the caller when the filter is dual-band ([`stack_dual_band`]).
+        dual_band: Default::default(),
+        dual_band_leak: 0.0,
+        dual_band_measure_leak: false,
     }
 }
 
@@ -307,7 +324,10 @@ fn develop_with_fallbacks(
             Ok((r, report)) => return Ok((r, report, p)),
             Err(e) => {
                 let msg = e.to_string();
-                let off = if p.deconvolution > 0 && msg.contains("deconvolution") {
+                let off = if p.dual_band_measure_leak && msg.contains("Hα leak") {
+                    p.dual_band_measure_leak = false;
+                    "Hα leak measurement (no leak removed)"
+                } else if p.deconvolution > 0 && msg.contains("deconvolution") {
                     p.deconvolution = 0;
                     "deconvolution"
                 } else if p.align_channels && msg.contains("align") {
@@ -638,9 +658,17 @@ pub fn run_auto(
         prepared.common_rect,
         stack_color_matrix(&outputs.stack),
     );
-    // Photometric colour calibration on Gaia stars when the headers say where the image points.
-    p.sky = stack_sky_hint(&outputs.stack);
-    if p.sky.is_none() && image.geometry.channels == 3 {
+    // A dual-band filter (ADR-013): Hα and OIII extracted and composed as HOO, balanced on the
+    // stars; Gaia colours describe broadband light and are not used.
+    let dual_band = stack_dual_band(&outputs.stack);
+    if dual_band.is_some() {
+        crate::dual_band::apply(&mut p);
+    } else {
+        // Photometric colour calibration on Gaia stars when the headers say where the image
+        // points.
+        p.sky = stack_sky_hint(&outputs.stack);
+    }
+    if dual_band.is_none() && p.sky.is_none() && image.geometry.channels == 3 {
         // No header position: the object's name, when given, resolved by Sesame (ADR-011);
         // the scale is then searched by the solver.
         match o.object.as_deref().map(crate::sesame::resolve) {
@@ -711,6 +739,7 @@ pub fn run_auto(
         stack_stats: Some(out.stats),
         develop: used,
         develop_report: Some(develop_report),
+        dual_band,
         warnings,
         timings: {
             let mut v = timings;
@@ -727,61 +756,5 @@ pub fn run_auto(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A session folder's sub-folders sorted by type; a typed folder chosen instead of its
-    /// session reads its parent; unrelated folders are kept with no type.
-    #[test]
-    fn session_folders_are_sorted_by_their_names() {
-        let d = tempfile::tempdir().unwrap();
-        for n in ["lights", "darks", "flats", "biases", "orionFinal", ".cache"] {
-            std::fs::create_dir(d.path().join(n)).unwrap();
-        }
-        std::fs::write(d.path().join("notes.txt"), "x").unwrap();
-        let got: Vec<(String, Option<FrameKind>)> = session_folders(d.path())
-            .unwrap()
-            .into_iter()
-            .map(|(p, r)| (p.file_name().unwrap().to_string_lossy().into_owned(), r))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("biases".to_string(), Some(FrameKind::Bias)),
-                ("darks".into(), Some(FrameKind::Dark)),
-                ("flats".into(), Some(FrameKind::Flat)),
-                ("lights".into(), Some(FrameKind::Light)),
-                ("orionFinal".into(), None),
-            ]
-        );
-        assert_eq!(session_folders(&d.path().join("lights")).unwrap().len(), 5);
-        // Chosen one level above the session, beside a folder of results.
-        let up = tempfile::tempdir().unwrap();
-        for n in ["Orion/lights", "Orion/darks", "orionFinal"] {
-            std::fs::create_dir_all(up.path().join(n)).unwrap();
-        }
-        let roles: Vec<Option<FrameKind>> = session_folders(up.path())
-            .unwrap()
-            .into_iter()
-            .map(|(_, r)| r)
-            .collect();
-        assert_eq!(roles, [Some(FrameKind::Dark), Some(FrameKind::Light)]);
-    }
-
-    #[test]
-    fn folder_names_give_roles() {
-        for (n, k) in [
-            ("lights", FrameKind::Light),
-            ("Light_M42", FrameKind::Light),
-            ("darks", FrameKind::Dark),
-            ("biases", FrameKind::Bias),
-            ("Offsets", FrameKind::Bias),
-            ("flats", FrameKind::Flat),
-            ("dark_flats", FrameKind::DarkFlat),
-            ("flat-darks", FrameKind::DarkFlat),
-        ] {
-            assert_eq!(role_of(Path::new(n)), Some(k), "{n}");
-        }
-        assert_eq!(role_of(Path::new("processed")), None);
-    }
-}
+#[path = "auto_tests.rs"]
+mod tests;

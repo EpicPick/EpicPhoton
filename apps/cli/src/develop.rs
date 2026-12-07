@@ -15,6 +15,20 @@ pub enum StretchArg {
     Mtf,
 }
 
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum DualBandArg {
+    /// Colours as stacked.
+    Off,
+    /// HOO when the stack's FILTER and camera say dual-band (e.g. Seestar 'LP'), else off.
+    Auto,
+    /// Hα in red, OIII in green and blue.
+    Hoo,
+    /// Hα alone (mono).
+    Ha,
+    /// OIII alone (mono).
+    Oiii,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum BackgroundArg {
     None,
@@ -119,6 +133,14 @@ pub struct DevelopArgs {
     /// Crop `x,y,width,height` in pixels.
     #[arg(long, value_delimiter = ',')]
     pub crop: Option<Vec<u64>>,
+    /// Dual-band (Hα + OIII) filter on a colour camera (ADR-013): extract the two lines and
+    /// compose them. Use with --star-color to balance them on the stars.
+    #[arg(long, value_enum, default_value = "off")]
+    pub dual_band: DualBandArg,
+    /// Share of Hα the green and blue sites pass, removed from OIII: a value in 0 – 1, or `auto`
+    /// to measure it on the nebula (its most Hα-dominated bright areas).
+    #[arg(long, default_value = "0")]
+    pub ha_leak: String,
     #[arg(long)]
     pub overwrite: bool,
 }
@@ -227,11 +249,66 @@ pub fn develop_cmd(a: &DevelopArgs, json: bool) -> Result<ExitCode> {
             photon_app::auto::stack_color_matrix(&a.input)
         },
         star_reduction: a.star_reduction,
+        dual_band: {
+            use photon_processing::narrowband::DualBand;
+            match a.dual_band {
+                DualBandArg::Off => DualBand::Off,
+                DualBandArg::Auto => match photon_app::auto::stack_dual_band(&a.input) {
+                    Some(why) => {
+                        eprintln!("dual-band: {why}; composed as HOO");
+                        DualBand::Hoo
+                    }
+                    None => DualBand::Off,
+                },
+                forced => {
+                    if photon_app::auto::stack_dual_band(&a.input).is_none() {
+                        eprintln!(
+                            "note: the input's FILTER and camera do not say dual-band; red is separated from green and blue, which is not a separation of Hα and OIII on a broadband image"
+                        );
+                    }
+                    match forced {
+                        DualBandArg::Hoo => DualBand::Hoo,
+                        DualBandArg::Ha => DualBand::Ha,
+                        _ => DualBand::Oiii,
+                    }
+                }
+            }
+        },
+        dual_band_leak: if a.ha_leak == "auto" {
+            0.0
+        } else {
+            a.ha_leak
+                .parse()
+                .map_err(|_| anyhow::anyhow!("--ha-leak takes a number in 0 – 1 or `auto`"))?
+        },
+        dual_band_measure_leak: a.ha_leak == "auto",
     };
     let out = photon_app::develop::develop_file(&a.input, &p, &a.output, a.overwrite)?;
     if json {
         crate::print_json(&out)?;
     } else {
+        if let Some(d) = &out.report.dual_band {
+            if let Some(e) = out
+                .report
+                .dual_band
+                .as_ref()
+                .and_then(|d| d.leak_estimate.as_ref())
+            {
+                println!(
+                    "  Hα leak measured: {:.3} on {} nebula blocks (Hα ≥ {:.1} above the sky; median OIII/Hα {:.3})",
+                    e.leak, e.blocks, e.min_signal, e.median_ratio
+                );
+            }
+            println!(
+                "  dual-band {}: Hα sky {:.1} ± {:.2}, OIII sky {:.1} ± {:.2} (leak {:.2})",
+                d.mode.label(),
+                d.ha.median,
+                d.ha.sigma,
+                d.oiii.median,
+                d.oiii.sigma,
+                d.leak
+            );
+        }
         for (c, (b, m, w)) in out.report.stretch.iter().enumerate() {
             println!("  channel {c}: black {b:.2}, midtones {m:.4}, white {w:.2}");
         }

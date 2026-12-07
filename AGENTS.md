@@ -45,13 +45,14 @@ crates/photon-telemetry/   NVML + OS sampling (4 Hz thread), "—" for unavailab
 crates/photon-cuda/        CUDA context/stream/module, ledger-tracked DeviceBuffer, kernel launchers, build.rs (nvcc → PTX)
 crates/photon-cpu/         CPU reference implementations mirroring each kernel (FP64 statistics)
 crates/photon-processing/  demosaicing (Bayer/X-Trans), exact robust statistics, background models, Develop
-                           (asinh stretch, wavelet denoise, banding, detail)
+                           (asinh stretch, wavelet denoise, banding, detail), dual-band Hα/OIII extraction (narrowband, ADR-013)
 crates/photon-registration/ star detection and metrics, transforms, triangle matching + RANSAC, reprojection
 crates/photon-astrometry/  TAN world coordinates, plate solver guided by the header pointing (ADR-010)
 crates/photon-stacking/    planner (preflight, bands, chunks), executor (bounded prefetch), backends, export + manifest
 crates/photon-app/         services shared by CLI and UI; Engine (GPU worker thread, events, telemetry);
                            prepare (+ prepare/gpu.rs), develop, auto (autonomous session processing, ADR-009),
-                           gaia (online Gaia DR3 cones, cached), photometric (colour calibration, ADR-010)
+                           gaia (online Gaia DR3 cones, cached), photometric (colour calibration, ADR-010),
+                           dual_band (dual-band settings and band thumbnails, ADR-013)
 crates/photon-design-system/  Obsidian & Photon tokens + WCAG contrast tests
 crates/photon-ui/          Rune component catalogue built from the tokens
 kernels/stacking/          stack.cu (source of truth) + generated/stack.ptx (nvcc output, committed)
@@ -110,7 +111,8 @@ target\debug\epicphoton-studio.exe --snap docs\design-system\studio-stack.png --
 Scenes (`import`, `import-light`, `import-raw` (guided import, half done), `import-notes` (real
 session in `EPICPHOTON_DEMO_SESSION`, notes on their lines), `analyze`, `calibrate`, `calibrate-light`, `align`, `stack`, `stack-light`, `develop`, `develop-light`, `empty`, `settings`; `develop` reads `EPICPHOTON_DEMO_STACK`, `EPICPHOTON_DEMO_COMPARE=1` and
 `EPICPHOTON_DEMO_LAYER` (1 before, 2 star mask), `EPICPHOTON_DEMO_EDITS=1` (an S curve and one more edit in the
-history) and `EPICPHOTON_DEMO_PANEL_BOTTOM=1` (the end of the panel)) run the real services
+history) and `EPICPHOTON_DEMO_PANEL_BOTTOM=1` (the end of the panel); a dual-band stack (its `FILTER` and
+`INSTRUME` recognised, ADR-013) opens with the HOO settings and the strip of the four pictures) run the real services
 synchronously. Check every UI change at 1280×720, 1920×1080 and 3440×1440 and in both themes.
 
 ## Working rules

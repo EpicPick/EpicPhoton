@@ -22,6 +22,7 @@ fn preview(photometric: Option<PhotometricColour>, note: &str) -> PreviewImage {
         histogram: Vec::new(),
         colour_note: note.into(),
         photometric,
+        dual_band: None,
     }
 }
 

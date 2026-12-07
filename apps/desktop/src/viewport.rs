@@ -9,6 +9,15 @@ const PAD: f32 = 24.0;
 /// Distance (points) from the comparison handle within which a press grabs it.
 const HANDLE_GRAB: f32 = 14.0;
 
+/// Height of the dual-band strip at the bottom of the viewport, 0 when it is not shown.
+fn strip_height(s: &App) -> f32 {
+    if s.dual_band_shown() && s.preview.as_ref().is_some_and(|p| !p.layers.is_empty()) {
+        crate::dual_band::STRIP_H
+    } else {
+        0.0
+    }
+}
+
 /// Points per preview pixel and the image's top-left inside the viewport.
 fn placement(s: &App) -> Option<(f32, [f32; 2])> {
     let p = s.preview.as_ref()?;
@@ -19,14 +28,16 @@ fn placement(s: &App) -> Option<(f32, [f32; 2])> {
     match s.zoom {
         Some(z) => Some((z, s.pan)),
         None => {
+            // The dual-band strip takes the bottom of the viewport: the picture fits above it.
+            let strip = strip_height(s);
             let z = ((vw - 2.0 * PAD) / p.width as f32)
-                .min((vh - 2.0 * PAD) / p.height as f32)
+                .min((vh - 2.0 * PAD - strip) / p.height as f32)
                 .max(0.01);
             Some((
                 z,
                 [
                     (vw - p.width as f32 * z) / 2.0,
-                    (vh - p.height as f32 * z) / 2.0,
+                    (vh - strip - p.height as f32 * z) / 2.0,
                 ],
             ))
         }
@@ -262,6 +273,7 @@ pub fn viewport(t: &Theme, s: &App) -> El {
             .w_full()
             .h_full()
             .padding(PAD)
+            .pb(PAD + strip_height(s))
             .child(el().w_full().h_full().pixels_fit(&s.image, SurfaceFit::Fit)),
     };
     let zoom_label = match (s.zoom, placement(s)) {
@@ -353,7 +365,7 @@ pub fn viewport(t: &Theme, s: &App) -> El {
         format!("Native {}×{}", p.native.0, p.native.1)
     };
     let info = row()
-        .pin(None, None, Some(14.0), Some(14.0))
+        .pin(None, None, Some(14.0), Some(14.0 + strip_height(s)))
         .gap(14.0)
         .padding(6.0)
         .px(10.0)
@@ -379,6 +391,10 @@ pub fn viewport(t: &Theme, s: &App) -> El {
         .child(toolbar)
         .child(info)
         .child(col());
+    let view = match crate::dual_band::strip(t, s) {
+        Some(strip) => view.child(strip),
+        None => view,
+    };
     match rendering_badge(t, s) {
         Some(b) => view.child(b),
         None => view,

@@ -332,6 +332,12 @@ pub fn develop(t: &Theme, s: &App) -> El {
                 name(src)
             ),
         ));
+    // Dual-band (ADR-013): its card and controls; Gaia colours describe broadband light and
+    // are not offered then.
+    let dual = s.dual_band_shown();
+    for e in crate::dual_band::panel(t, s) {
+        view = view.child(e);
+    }
     if s.work.expert {
         view = view.child(section(
             t,
@@ -339,7 +345,7 @@ pub fn develop(t: &Theme, s: &App) -> El {
             "Background",
             background_controls(t, d, colour),
         ));
-        if colour {
+        if colour && !dual {
             view = view.child(crate::colour::section_of(t, s));
         }
         view = view
@@ -371,7 +377,7 @@ pub fn develop(t: &Theme, s: &App) -> El {
                 "Adjust the look",
                 essentials(t, s, colour),
             ));
-        if colour {
+        if colour && !dual {
             view = view.child(crate::colour::section_of(t, s));
         }
     }
@@ -539,6 +545,9 @@ fn tone_controls(t: &Theme, s: &App, colour: bool) -> Vec<El> {
             t,
             "Removes a green cast, rarely natural in deep-sky images.",
         ));
+    }
+    // With a dual-band filter the white balance is the OIII strength (Gases section).
+    if colour && !s.dual_band_shown() {
         tone.push(stepper::<App>(
             t,
             "dev-wbr",

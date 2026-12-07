@@ -454,6 +454,7 @@ impl App {
                 | Event::Developed { .. }
                 | Event::DevelopFailed { .. }
                 | Event::DevelopExported { .. }
+                | Event::DualBandThumbs { .. }
                 | Event::ObjectResolved { .. }
                 | Event::GaiaPackStatus { .. }
                 | Event::GaiaPackProgress { .. }
@@ -557,6 +558,12 @@ impl App {
                         self.work.source = Some((report.image.clone(), p.linear.clone()));
                         self.work.color_matrix = report.color_matrix;
                         self.work.sky = report.pointing.and_then(photon_app::auto::sky_hint);
+                        self.work.dual = crate::dual_band::DualState::for_stack(
+                            photon_processing::narrowband::detect(
+                                report.filter.as_deref(),
+                                report.camera.as_deref(),
+                            ),
+                        );
                         self.work.status = None;
                         self.reset_develop();
                     }
