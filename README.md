@@ -129,6 +129,8 @@ On a copy of the linear stack, in order:
 
 **Background.** A polynomial surface (degree 1 or 2) fitted on robust cell medians, bright cells rejected, subtracted (or divided for vignetting). **Neutralisation** equalises each channel's **sky level**, its median over the darker half of the smoothed luminance (the same pixels for every channel); a white balance pivots on that sky, $x' = b + (x-b)\,k$, so a neutral sky stays neutral. (Using the plane median instead left Orion's sky cyan or red: the nebula raises the median.)
 
+**Dual-band filters** ([ADR-013](docs/adr/ADR-013-dual-band-extraction.md)). Behind an Hα + OIII filter (Seestar "LP", L-eXtreme, ALP-T, …; detected from `FILTER` and the camera), the red sites see Hα and the green and blue ones OIII, plus a share of Hα. After the background step, $\mathrm{H\alpha} = R$ and $\mathrm{OIII} = (2G+B)/3 - \ell R$, where the leak $\ell$ is given or measured on the nebula: in 16 px block medians (stars rejected), $\mathrm{OIII}/\mathrm{H\alpha} = \ell + \mathrm{OIII_{true}}/\mathrm{H\alpha}$ over the bright Hα areas, whose 5th percentile is taken (an upper bound, exact where the nebula emits Hα only). The bands are composed as HOO (Hα red, OIII teal) or kept alone (mono); the camera matrix and Gaia, made for broadband light, are skipped, and the median star balances the bands. On IC 1805 the OIII plane without the leak reproduced the Hα nebula; the measured leak removes it. In the Studio, a strip under the image shows HOO, Hα, OIII and the colours as stacked; one click shows a picture, one button exports HOO, Hα and OIII.
+
 **Colour.** Colour planes are first registered on green (lateral chromatic aberration). Then one of:
 
 - *Camera matrix*: RAW sources carry a camera-RGB → sRGB daylight matrix; it is kept only if the stars confirm it (the median star needs less than ×1.6 per channel). A modified camera fails this test.
@@ -234,7 +236,7 @@ The whole run includes the preparation passes, which also measured 36 s shorter 
 
 **Gaia**: blind index of the built-in pack built in 13.1 s (peak working set 560 MB); the pack itself took about 35 minutes to download once from the public TAP services, which is why it ships inside the program.
 
-**Tests**: 168 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
+**Tests**: 183 automated tests (GPU vs CPU, out-of-core invariance, streamed vs written intermediates, cached vs uncached bit identity with recorded fingerprints, hostile file inputs, ledger accounting), `cargo clippy` without warnings.
 
 ---
 

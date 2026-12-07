@@ -14,5 +14,6 @@
 | [ADR-010](ADR-010-photometric-colour-calibration.md) | Photometric colour calibration (astrometry + Gaia catalogue) | Accepted |
 | [ADR-011](ADR-011-offline-catalogue-and-sky-position.md) | Offline Gaia pack, object names, plate solving without a pointing | Accepted in part (hosting open) |
 | [ADR-012](ADR-012-streamed-preparation.md) | Streamed preparation: no aligned intermediates on disk | Accepted |
+| [ADR-013](ADR-013-dual-band-extraction.md) | Dual-band (Hα + OIII) images of colour cameras: extraction, leak, HOO | Proposed |
 
 The original ADR-001 file at the repository root is kept unchanged; `ADR-001-epicphoton.md` is its copy.

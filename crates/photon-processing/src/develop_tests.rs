@@ -191,3 +191,35 @@ fn neutralisation_equalises_the_sky_beside_a_large_red_nebula() {
         "sky R {r:.2} G {g:.2} B {b:.2}"
     );
 }
+
+/// Dual-band (ADR-013): composed before the colour steps, after the background; a mono band
+/// gives a mono image; the camera colour matrix (broadband) is not applied.
+#[test]
+fn dual_band_composes_and_skips_the_camera_matrix() {
+    let img = rgb(16, 8, |c, x, _| [10.0, 4.0, 1.0][c as usize] + x as f32);
+    let swap = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+    for (mode, channels) in [
+        (crate::narrowband::DualBand::Hoo, 3),
+        (crate::narrowband::DualBand::Ha, 1),
+        (crate::narrowband::DualBand::Oiii, 1),
+    ] {
+        let p = DevelopParams {
+            dual_band: mode,
+            color_matrix: Some(swap),
+            ..Default::default()
+        };
+        let (out, report) = develop_linear_pre(&img, &p).unwrap();
+        assert_eq!(out.geometry.channels, channels, "{mode:?}");
+        let expected = crate::narrowband::compose(&img, mode, 0.0).unwrap();
+        assert_eq!(out.data, expected.data, "{mode:?}: matrix not applied");
+        assert_eq!(report.dual_band.unwrap().mode, mode);
+    }
+    let off = DevelopParams {
+        color_matrix: Some(swap),
+        ..Default::default()
+    };
+    assert_eq!(
+        develop_linear_pre(&img, &off).unwrap().0.plane(0),
+        img.plane(2)
+    );
+}

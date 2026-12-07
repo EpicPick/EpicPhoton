@@ -12,6 +12,7 @@ mod align;
 mod colour;
 mod develop;
 mod develop_tools;
+mod dual_band;
 mod history;
 mod import_flow;
 mod import_session;
@@ -239,6 +240,11 @@ fn demo_develop(s: &mut App) {
     // The automatic settings the Studio applies after a stack (star check of the camera matrix).
     s.work.develop =
         photon_app::auto::auto_develop(img.geometry.channels, None, s.work.color_matrix);
+    // A dual-band stack (its FILTER and INSTRUME say so) gets the dual-band settings (ADR-013).
+    s.work.dual = crate::dual_band::DualState::for_stack(photon_app::auto::stack_dual_band(&path));
+    if s.work.dual.enabled {
+        photon_app::dual_band::apply(&mut s.work.develop);
+    }
     s.work.history.reset("Automatic settings", &s.work.develop);
     // Captures: EPICPHOTON_DEMO_EDITS=1 replays two edits (an S curve, less noise reduction).
     if std::env::var_os("EPICPHOTON_DEMO_EDITS").is_some() {
@@ -256,6 +262,7 @@ fn demo_develop(s: &mut App) {
         photon_app::develop::preview(&img, &s.work.develop, 2400, "Developed".into(), Some(tint))
     {
         s.work.histogram = p.histogram.clone();
+        let dual_report = p.dual_band.clone();
         s.apply(vec![photon_app::Event::PreviewReady(p)]);
         // Captures: EPICPHOTON_DEMO_LAYER (1 before, 2 star mask), EPICPHOTON_DEMO_COMPARE=1.
         s.compare = std::env::var_os("EPICPHOTON_DEMO_COMPARE").is_some();
@@ -266,6 +273,7 @@ fn demo_develop(s: &mut App) {
             s.show_layer(i);
         }
         crate::colour::demo(s, &img, tint);
+        crate::dual_band::demo(s, &img, dual_report.as_ref());
         // Captures: EPICPHOTON_DEMO_RENDERING=1 shows the picture while a preview renders.
         s.work.developing = std::env::var_os("EPICPHOTON_DEMO_RENDERING").is_some();
     }

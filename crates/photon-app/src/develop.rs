@@ -376,8 +376,9 @@ pub(crate) fn pre_key(img: &ImageF32, p: &DevelopParams) -> u64 {
 fn linear_pre(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopReport)> {
     if p.deconvolution > 0 && p.psf.is_empty() {
         // The PSFs are measured on the stack itself (Moffat fit per channel on its isolated
-        // stars).
-        let fits = crate::psf::measure_psfs(img)?;
+        // stars), after the dual-band composition when there is one (ADR-013).
+        let composed = photon_processing::narrowband::compose(img, p.dual_band, p.dual_band_leak)?;
+        let fits = crate::psf::measure_psfs(&composed)?;
         let q = DevelopParams {
             psf: fits.iter().map(|f| f.psf).collect(),
             ..p.clone()
@@ -394,9 +395,26 @@ fn linear_pre(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopRep
 }
 
 fn linear_colour(img: &ImageF32, p: &DevelopParams) -> Result<(ImageF32, DevelopReport)> {
-    let colour = img.geometry.channels == 3;
+    use photon_processing::narrowband::DualBand;
+    // A dual-band image is composed into HOO (colour) or one band (mono) by the linear steps;
+    // the colour planes are aligned before, so green and blue are combined in register.
+    let colour_in = img.geometry.channels == 3;
+    let colour = colour_in && p.dual_band.channels().unwrap_or(3) == 3;
+    // Gaia colours and camera matrices describe broadband light: neither applies to the two
+    // lines of a dual-band filter, whose balance is set on the stars (equal continuum response).
+    let dual;
+    let p = if p.dual_band == DualBand::Off {
+        p
+    } else {
+        dual = DevelopParams {
+            sky: None,
+            color_matrix: None,
+            ..p.clone()
+        };
+        &dual
+    };
     let aligned;
-    let (src, shifts) = if p.align_channels && colour {
+    let (src, shifts) = if p.align_channels && colour_in {
         aligned = align_channels(img)?;
         (&aligned.0, aligned.1.clone())
     } else {
@@ -619,7 +637,7 @@ fn histogram_of(r: &Rendered) -> Vec<f32> {
 }
 
 /// Every `step`-th pixel of a 16-bit rendering, as sRGB RGBA8.
-fn downsample_rgba(r: &Rendered, step: u32) -> (u32, u32, Vec<u8>) {
+pub(crate) fn downsample_rgba(r: &Rendered, step: u32) -> (u32, u32, Vec<u8>) {
     let (w, h) = (r.width.div_ceil(step), r.height.div_ceil(step));
     let stride = r.channels as usize + usize::from(r.alpha);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -765,6 +783,7 @@ pub fn preview(
         histogram,
         colour_note: report.color_note.clone().unwrap_or_default(),
         photometric: report.photometric,
+        dual_band: report.dual_band.clone(),
     })
 }
 

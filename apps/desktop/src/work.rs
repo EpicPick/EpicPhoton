@@ -58,6 +58,8 @@ pub struct Work {
     pub live_preview: bool,
     /// Edits made since the shown rendering (live preview off).
     pub preview_stale: bool,
+    /// Dual-band filter (ADR-013): whether the stack is one, its pictures and leak.
+    pub dual: crate::dual_band::DualState,
 }
 
 impl Default for Work {
@@ -90,6 +92,7 @@ impl Default for Work {
             expert: false,
             live_preview: true,
             preview_stale: false,
+            dual: Default::default(),
         }
     }
 }
@@ -136,6 +139,9 @@ impl App {
             photon_app::auto::auto_develop(channels, self.work.crop, self.work.color_matrix);
         // Photometric colour calibration when the stack's header says where it points.
         self.work.develop.sky = self.work.sky;
+        if self.work.dual.enabled && channels == 3 {
+            photon_app::dual_band::apply(&mut self.work.develop);
+        }
         self.work
             .history
             .reset("Automatic settings", &self.work.develop);
@@ -215,6 +221,9 @@ impl App {
 
 /// Applies the events of these steps; returns true when the event was consumed here.
 pub fn apply(s: &mut App, ev: &Event) -> bool {
+    if crate::dual_band::apply(s, ev) {
+        return true;
+    }
     match ev {
         Event::FramesAnalyzed { id, metrics } => {
             if s.job.as_ref().is_some_and(|j| j.id == *id) {
@@ -236,6 +245,7 @@ pub fn apply(s: &mut App, ev: &Event) -> bool {
                 s.work.histogram = preview.histogram.clone();
                 show(s, preview.clone());
                 crate::colour::on_developed(s, preview);
+                crate::dual_band::on_developed(s, preview);
             }
         }
         Event::DevelopFailed { seq, error } => {

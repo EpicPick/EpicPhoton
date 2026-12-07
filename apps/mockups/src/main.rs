@@ -5,6 +5,7 @@
 mod colour;
 mod compare;
 mod curves;
+mod dualband;
 mod help;
 mod import;
 mod layouts;
@@ -40,6 +41,9 @@ enum Variant {
     HelpA,
     HelpB,
     HelpC,
+    DualA,
+    DualB,
+    DualC,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -54,6 +58,8 @@ struct State {
     image: Pixels,
     /// Second rendering for the colour comparisons (`EPICPHOTON_MOCKUP_IMAGE_B`, a PNG).
     image_b: Pixels,
+    /// Dual-band renderings (`EPICPHOTON_MOCKUP_DUAL`): as stacked, HOO, Hα, OIII.
+    dual: Vec<Pixels>,
     algo: Algo,
 }
 
@@ -81,6 +87,7 @@ fn init() -> State {
         light: false,
         image,
         image_b,
+        dual: dualband::load_all(),
         algo: Algo::Sigma,
     }
 }
@@ -104,6 +111,11 @@ fn brand(t: &Theme) -> El {
 }
 
 pub(crate) fn top_bar(t: &Theme, tabs: &[(&str, bool)]) -> El {
+    top_bar_titled(t, tabs, "M 31 · Session 2026-11-27")
+}
+
+/// [`top_bar`] with the session named on the right.
+pub(crate) fn top_bar_titled(t: &Theme, tabs: &[(&str, bool)], session: &str) -> El {
     let mut nav = row().gap(2.0).items_center();
     for (i, (label, active)) in tabs.iter().enumerate() {
         nav = nav.child(nav_tab::<State>(
@@ -125,11 +137,7 @@ pub(crate) fn top_bar(t: &Theme, tabs: &[(&str, bool)]) -> El {
         .child(brand(t))
         .child(nav)
         .child(el().grow(1.0))
-        .child(
-            text("M 31 · Session 2026-11-27")
-                .font(font::LABEL)
-                .color(t.text2),
-        )
+        .child(text(session).font(font::LABEL).color(t.text2))
         .child(
             el().h(22.0)
                 .px(8.0)
@@ -470,6 +478,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         Variant::HelpA => help::inline(&t, s),
         Variant::HelpB => help::tooltips(&t, s),
         Variant::HelpC => help::simple_expert(&t, s),
+        Variant::DualA => dualband::section_split(&t, s),
+        Variant::DualB => dualband::band_strip(&t, s),
+        Variant::DualC => dualband::ask_once(&t, s),
     }
 }
 
@@ -492,6 +503,21 @@ fn main() {
             ("help-a", |s| s.variant = Variant::HelpA),
             ("help-b", |s| s.variant = Variant::HelpB),
             ("help-c", |s| s.variant = Variant::HelpC),
+            ("dual-a", |s| s.variant = Variant::DualA),
+            ("dual-b", |s| s.variant = Variant::DualB),
+            ("dual-c", |s| s.variant = Variant::DualC),
+            ("dual-a-light", |s| {
+                s.variant = Variant::DualA;
+                s.light = true;
+            }),
+            ("dual-b-light", |s| {
+                s.variant = Variant::DualB;
+                s.light = true;
+            }),
+            ("dual-c-light", |s| {
+                s.variant = Variant::DualC;
+                s.light = true;
+            }),
             ("help-a-light", |s| {
                 s.variant = Variant::HelpA;
                 s.light = true;

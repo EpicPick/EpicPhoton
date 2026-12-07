@@ -327,3 +327,36 @@ fn top_down_files_are_presented_bottom_up_with_their_cfa_phase() {
     assert_eq!(header::flip_pattern("RGGB", 5), "RGGB");
     assert_eq!(header::flip_pattern("odd", 4), "odd");
 }
+
+/// Seestar writes its model as CREATOR and no INSTRUME: that names the camera (ADR-013); other
+/// capture programs in CREATOR do not, and INSTRUME wins when present.
+#[test]
+fn seestar_creator_names_the_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = vec![0u8; 4];
+    let info = |name: &str, extra: &[&str]| {
+        let mut cards = vec![
+            "SIMPLE  =                    T",
+            "BITPIX  =                   16",
+            "NAXIS   =                    2",
+            "NAXIS1  =                    2",
+            "NAXIS2  =                    1",
+        ];
+        cards.extend_from_slice(extra);
+        let p = write_tmp(&dir, name, &fits_bytes(&cards, &data));
+        FitsHeader::read(&p).unwrap().frame_info(FrameId(0))
+    };
+    let s = info(
+        "s.fits",
+        &["CREATOR = 'ZWO Seestar S30 Pro'", "FILTER  = 'LP      '"],
+    );
+    assert_eq!(s.camera.as_deref(), Some("ZWO Seestar S30 Pro"));
+    assert_eq!(s.filter.as_deref(), Some("LP"));
+    let n = info("n.fits", &["CREATOR = 'N.I.N.A.'"]);
+    assert_eq!(n.camera, None);
+    let i = info(
+        "i.fits",
+        &["CREATOR = 'ZWO Seestar S50'", "INSTRUME= 'IMX462'"],
+    );
+    assert_eq!(i.camera.as_deref(), Some("IMX462"));
+}

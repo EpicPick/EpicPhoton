@@ -193,6 +193,7 @@ pub fn preview_of(img: Arc<ImageF32>, title: String) -> PreviewImage {
         histogram: Vec::new(),
         colour_note: String::new(),
         photometric: None,
+        dual_band: None,
     }
 }
 

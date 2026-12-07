@@ -20,6 +20,7 @@ pub mod denoise;
 pub mod develop;
 mod fft;
 pub mod lumnoise;
+pub mod narrowband;
 pub mod noise;
 pub mod psf;
 pub mod starcolour;

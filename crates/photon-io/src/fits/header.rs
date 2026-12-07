@@ -392,7 +392,12 @@ impl FitsHeader {
                 Some(Value::Int(n)) => u32::try_from(*n).ok(),
                 _ => None,
             },
-            camera: self.get_str(&["INSTRUME"]),
+            // Seestar telescopes write no INSTRUME but name the model as the capture program
+            // (`CREATOR = 'ZWO Seestar S30 Pro'`): that names the camera too (ADR-013).
+            camera: self.get_str(&["INSTRUME"]).or_else(|| {
+                self.get_str(&["CREATOR"])
+                    .filter(|c| c.to_ascii_lowercase().contains("seestar"))
+            }),
             temperature_c: self.get_f64(&["CCD-TEMP", "CCD_TEMP", "SENSOR-TEMP"]),
             filter: self.get_str(&["FILTER"]),
             object: self.get_str(&["OBJECT"]),

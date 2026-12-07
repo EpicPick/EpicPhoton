@@ -73,6 +73,8 @@ pub struct PreviewImage {
     pub colour_note: String,
     /// Develop: the photometric calibration on Gaia stars, when it ran and succeeded.
     pub photometric: Option<photon_processing::develop::PhotometricColour>,
+    /// Develop: the dual-band composition and its leak, when it ran (ADR-013).
+    pub dual_band: Option<photon_processing::narrowband::DualBandReport>,
 }
 
 /// An alternative rendering of a preview, same size and placement.
@@ -145,6 +147,14 @@ pub enum Command {
         max_side: u32,
         /// Colour of the star-mask overlay (the theme's accent).
         mask_tint: [u8; 3],
+    },
+    /// Small renderings of the four pictures of a dual-band stack (HOO, Hα, OIII, as stacked)
+    /// with these settings and Hα leak; answered by `Event::DualBandThumbs`.
+    DualBandThumbs {
+        image: Arc<photon_core::ImageF32>,
+        params: photon_processing::develop::DevelopParams,
+        leak: f32,
+        side: u32,
     },
     /// Develops a linear image file into a 16-bit PNG or TIFF with a JSON sidecar.
     DevelopExport {
@@ -262,9 +272,13 @@ pub enum Event {
         seq: u64,
         error: String,
     },
+    DualBandThumbs {
+        seq: u64,
+        result: Result<Vec<crate::dual_band::BandThumb>, String>,
+    },
     DevelopExported {
         seq: u64,
-        result: Result<crate::develop::DevelopOutput, String>,
+        result: Result<Box<crate::develop::DevelopOutput>, String>,
     },
     /// Sub-folders of a session folder: each with the frame type its name says, `None` when
     /// it says nothing (they are ignored).

@@ -206,6 +206,22 @@ impl Engine {
                 });
                 Some(seq)
             }
+            Command::DualBandThumbs {
+                image,
+                params,
+                leak,
+                side,
+            } => {
+                let seq = self.next_plan.fetch_add(1, Ordering::Relaxed);
+                let (tx, notify) = (self.tx.clone(), self.notify.clone());
+                std::thread::spawn(move || {
+                    let result = crate::dual_band::thumbnails(&image, &params, leak, side)
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(Event::DualBandThumbs { seq, result });
+                    notify();
+                });
+                Some(seq)
+            }
             Command::DevelopExport {
                 source,
                 params,
@@ -215,6 +231,7 @@ impl Engine {
                 let (tx, notify) = (self.tx.clone(), self.notify.clone());
                 std::thread::spawn(move || {
                     let result = crate::develop::develop_file(&source, &params, &output, false)
+                        .map(Box::new)
                         .map_err(|e| e.to_string());
                     let _ = tx.send(Event::DevelopExported { seq, result });
                     notify();

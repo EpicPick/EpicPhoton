@@ -16,6 +16,9 @@ pub struct ExportReport {
     pub color_matrix: Option<[f64; 9]>,
     /// Median header pointing of the sources and their common optics (plate-solving hint).
     pub pointing: Option<photon_core::Pointing>,
+    /// `FILTER` and camera (`INSTRUME`) every source shares, if any (dual-band detection, ADR-013).
+    pub filter: Option<String>,
+    pub camera: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -157,6 +160,9 @@ pub fn export_stack_with(
     }
     if let Some(fl) = common(|f| f.filter.clone()) {
         opts = opts.card_str("FILTER", &fl, "common to all sources");
+    }
+    if let Some(cam) = common(|f| f.camera.clone()) {
+        opts = opts.card_str("INSTRUME", &cam, "camera common to all sources");
     }
     if let Some(cfa) = common(|f| f.bayer_pattern.clone()) {
         opts = opts.card_str("BAYERPAT", &cfa, "mosaic; no demosaicing performed");
@@ -302,7 +308,18 @@ pub fn export_stack_with(
             .color_matrix
             .filter(|m| frames.iter().all(|f| f.color_matrix == Some(*m))),
         pointing,
+        filter: shared(frames, |f| f.filter.clone()),
+        camera: shared(frames, |f| f.camera.clone()),
     })
+}
+
+/// The value every frame gives for `get`, if they all give the same one.
+fn shared(frames: &[FrameInfo], get: fn(&FrameInfo) -> Option<String>) -> Option<String> {
+    let first = get(frames.first()?)?;
+    frames
+        .iter()
+        .all(|f| get(f).as_deref() == Some(first.as_str()))
+        .then_some(first)
 }
 
 /// The median header pointing of the sources (dithering and drift move it a little), with
